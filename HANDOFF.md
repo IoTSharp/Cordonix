@@ -4,6 +4,10 @@
 
 Legacy Windows settings can use GitHub's `releases/latest` endpoint. The native installer and daily updater now accept that single-object response as well as a release array. The Windows acceptance fixture covers both response formats.
 
+Published `v0.7.2` from `beeca0cff33f404769e14f06685f31e9e2b2dc3e`. The Windows and Linux checks, tagged package gates, GitHub publication, and Gitee source mirror passed. The Gitee upload job timed out on the Windows ZIP. The publisher supplied the missing ZIP, checksum, and Sigstore bundle from GitHub. Public readback confirmed twelve named release assets on each host. Both archives downloaded from Gitee matched the GitHub SHA-256 values, and the GitHub archives passed Sigstore verification for the tag and source commit. [Main CI](https://github.com/IoTSharp/Cordonix/actions/runs/46571032458) · [Tagged workflow](https://github.com/IoTSharp/Cordonix/actions/runs/46571526489) · [GitHub Release](https://github.com/IoTSharp/Cordonix/releases/tag/v0.7.2) · [Gitee Release](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.7.2)
+
+The installed native updater downloaded 0.7.2 from GitHub and the stable launcher applied the pending package. The Windows ZIP SHA-256 was `9de04fbd96c50926f3f6632f5194bfd4b7a55d612bfd5aea687d220281eab26d`. A fresh Codex App Server connection through `cdx-launch.exe --launch --mcp` returned 0.7.2, the release revision and `build_dirty=false`. An already-running connection continued serving 0.7.1.
+
 ## v0.7.1 native Windows installation
 
 The standard Windows path starts from the verified release ZIP and registers `cdx-launch.exe --launch --mcp`. The install/update contract, copyable prompt and structured workflow mapping are in [installation](docs/install-update.md), [prompt](examples/cordonix-install-update-prompt.md), and [migration](docs/shell-free-workflows.md). The Windows loopback acceptance calls native binaries with a System32-only child PATH and checks read-only discovery, mirror fallback, SHA-256 rejection, installation, the two update phases, MCP stdout and opt-out. Existing Windows packaging and compatibility gates remain part of release CI.
