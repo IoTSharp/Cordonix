@@ -87,14 +87,15 @@ def main(executable, scratch):
             if path == "/offline":
                 self.send_error(503)
                 return
-            if path == "/catalog":
+            if path in {"/catalog", "/latest"}:
                 tag = visible[0]
                 name = f"cordonix-{tag}-win-x64.zip"
                 url = f"http://127.0.0.1:{self.server.server_port}"
-                body = json.dumps([{"tag_name": f"v{tag}", "assets": [
+                release = {"tag_name": f"v{tag}", "assets": [
                     {"name": name, "browser_download_url": f"{url}/{tag}/archive"},
                     {"name": f"{name}.sha256", "browser_download_url": f"{url}/{tag}/checksum"},
-                ]}]).encode()
+                ]}
+                body = json.dumps(release if path == "/latest" else [release]).encode()
             else:
                 _, tag, kind = path.split("/")
                 archive = archives[tag]
@@ -117,6 +118,9 @@ def main(executable, scratch):
                           f"{url}/offline", "--gitee-api", f"{url}/catalog")
                 _, raw, _ = run(executable, *params, "--check-only")
                 assert json.loads(raw)["source"] == "gitee" and not root.exists()
+                _, raw, _ = run(executable, "--install", "--install-root", str(root),
+                                "--github-api", f"{url}/latest", "--check-only")
+                assert json.loads(raw)["source"] == "github" and not root.exists()
                 broken_hash[0] = True
                 code, raw, _ = run(executable, *params, check=False)
                 assert code != 0 and json.loads(raw)["operation"] == "integrity_error"

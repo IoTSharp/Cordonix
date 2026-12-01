@@ -264,8 +264,9 @@ static int read_catalog(const installation *state, const wchar_t *url, const cha
     int ok = 0;
     if (!download(state, url, NULL, METADATA_CAP, &result)) { cdx_result_free(&result); return 0; }
     if (!cdx_json_parse(&json, (const char *)result.stdout_bytes.data, result.stdout_bytes.size)) goto done;
-    if (json.nodes[0].type != CDX_JSON_ARRAY) goto done;
-    for (row = json.nodes[0].first, count = 0; row >= 0 && count < 100; row = json.nodes[row].next, ++count) {
+    if (json.nodes[0].type != CDX_JSON_ARRAY && json.nodes[0].type != CDX_JSON_OBJECT) goto done;
+    row = json.nodes[0].type == CDX_JSON_OBJECT ? 0 : json.nodes[0].first;
+    for (count = 0; row >= 0 && count < 100; row = json.nodes[row].next, ++count) {
         const char *tag = json_string(&json, row, "tag_name");
         if (*tag != 'v' || json_flag(&json, row, "draft", 0) || json_flag(&json, row, "prerelease", 0) ||
             compare_versions(tag + 1, item->version) <= 0) continue;

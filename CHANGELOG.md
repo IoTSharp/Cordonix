@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-01
+
+- Accept the single-release response from the GitHub endpoint saved by existing Windows installers, and verify that migration keeps that endpoint usable.
+
 ## 0.7.1 - 2026-12-01
 
 - Added a native Windows installer and stable launch entry with GitHub/Gitee fallback, exact release checksum and runtime identity checks, and bounded two-phase automatic updates.
