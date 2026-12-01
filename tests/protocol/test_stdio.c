@@ -690,7 +690,12 @@ static int presentation_call(wire_client *client, const char *name, const char *
         (!progress || !strcmp(message, response.nodes[node].string)) &&
         number_is(&response, "id", id) && content >= 0 && response.nodes[content].type == CDX_JSON_ARRAY &&
         response.nodes[content].first >= 0 && response.nodes[response.nodes[content].first].next < 0 && wire_tool_data(&response, data) &&
-        cdx_json_get(data, 0, "summary") < 0 && cdx_json_get(data, 0, "_meta") < 0;
+        cdx_json_get(data, 0, "_meta") < 0;
+    if (valid && !strcmp(name, "execute_program")) {
+        int first = data->nodes[0].first;
+        valid = first == cdx_json_get(data, 0, "call_summary") &&
+            string_is(data, 0, "call_summary", response.nodes[node].string);
+    } else if (valid) valid = cdx_json_get(data, 0, "call_summary") < 0;
     cdx_json_free(&response); cdx_json_output_free(&request); return valid;
 }
 
@@ -718,13 +723,17 @@ static void presentation_cases(wire_client *client, const char *program) {
 #else
     cdx_json_raw(&arguments, "\"/tmp\"");
 #endif
-    cdx_json_raw(&arguments, ",\"args\":[\"streams\"],\"timeout_ms\":2000,\"output_limit_bytes\":8192}");
-    valid = presentation_call(client, "execute_program", arguments.data, "\"slice-token\"", 1, "运行程序", 2203, &data);
-    record("MCP execution summary leaves process result unchanged", valid && string_is(&data, 0, "status", "completed") &&
+    cdx_json_raw(&arguments, ",\"args\":[\"streams\"],\"purpose\":\"检查标准流\",\"timeout_ms\":2000,\"output_limit_bytes\":8192}");
+    valid = presentation_call(client, "execute_program", arguments.data, "\"slice-token\"", 1, "用途：检查标准流", 2203, &data);
+    record("MCP execution summary leads the JSON result and preserves process fields", valid && string_is(&data, 0, "status", "completed") &&
         string_is(&data, 0, "stdout", "stdout\r\n\n") && bool_is(&data, "cleanup_complete", 1));
     cdx_json_free(&data); cdx_json_output_free(&arguments);
     valid = presentation_call(client, "read_file", "{\"path\":false}", NULL, 0, "读取文件", 2204, &data);
     record("MCP presentation preserves validation errors", valid && string_is(&data, 0, "status", "validation_error")); cdx_json_free(&data);
+    valid = presentation_call(client, "execute_program", "{\"program\":\"gh.exe\",\"args\":[\"issue\",\"comment\",\"2101\",\"-R\",\"org/project\"]}",
+        NULL, 0, "发布 Issue 评论 · org/project #2101", 2205, &data);
+    record("MCP execution without a progress token still shows the requested action on failure",
+        valid && string_is(&data, 0, "status", "validation_error")); cdx_json_free(&data);
     remove_line_fixture(fixture); free(fixture);
 }
 

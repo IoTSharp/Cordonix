@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.3 - 2026-12-01
+
+- Added GitHub CLI and HTTP request labels to `execute_program`, plus an optional caller `purpose`. MCP execution results show `call_summary` before status and process output, including when the client supplies no progress token.
+
 ## 0.6.2 - 2026-11-20
 
 - Extended `read_files` with an optional per-item `name` that is copied into the

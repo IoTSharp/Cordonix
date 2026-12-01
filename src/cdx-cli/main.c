@@ -135,8 +135,7 @@ static void tool_response(const cdx_json *json, int params, int id, HANDLE cance
         }
     }
     response_start(&output, json, id); cdx_json_raw(&output, ",\"result\":{\"content\":[{\"type\":\"text\",\"text\":");
-    if (data.failed || !data.data) cdx_json_quote(&output, "{\"status\":\"output_limit\"}", strlen("{\"status\":\"output_limit\"}"));
-    else cdx_json_quote(&output, data.data, data.size);
+    cdx_quote_tool_result(&output, &data, !strcmp(json->nodes[name].string, "execute_program") ? summary : NULL);
     cdx_json_raw(&output, "}]");
     if (is_error) cdx_json_raw(&output, ",\"isError\":true");
     cdx_summary_metadata(summary, &output);

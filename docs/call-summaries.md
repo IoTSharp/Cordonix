@@ -6,6 +6,8 @@ Cordonix derives one short Chinese summary from a tool call's existing arguments
 |---|---|
 | `execute_program` with `git.exe status` in Cordonix | `git.exe：查看仓库修改状态 · Cordonix` |
 | `execute_program` with `git diff` | `git：查看代码差异 · Cordonix` |
+| `execute_program` with `gh.exe issue comment 2101 -R Xabaril/AspNetCore.Diagnostics.HealthChecks` | `gh.exe：发布 Issue 评论 · Xabaril/AspNetCore.Diagnostics.HealthChecks #2101 · HealthChecks` |
+| `execute_program` with `gh.exe api repos/org/project/pulls/2471/files` | `gh.exe：查询 GitHub REST API（GET） · org/project · pulls #2471` |
 | `execute_program` with `where.exe $PATH:git.exe $PATH:rg.exe` | `where.exe：查找程序路径 · git.exe、rg.exe · Cordonix` |
 | `execute_program` with `dotnet test` | `dotnet：运行 .NET 测试 · Cordonix` |
 | `execute_program` with PowerShell 7 `-File .../eng/test.ps1` | `pwsh.exe：运行 PowerShell 脚本 · eng/test.ps1 · Cordonix` |
@@ -13,11 +15,13 @@ Cordonix derives one short Chinese summary from a tool call's existing arguments
 | `list_directory` for the eng directory | `列出目录 · Cordonix/eng` |
 | `resolve_path` for the checkout | `确认路径是否存在 · GitHub/Cordonix` |
 
-The summary describes the requested operation. The existing status, exit code and result fields determine whether it succeeded. Read ranges describe the requested page; actual returned lines and EOF remain in the operation result. Full paths remain available in the original arguments. Calls with only a document ID display that ID. Unknown commands retain the executable name without inventing the script's business purpose.
+The summary describes the requested operation. The existing status, exit code and result fields determine whether it succeeded. Read ranges describe the requested page. The operation result carries the actual returned lines and EOF. Full paths remain available in the original arguments. Calls with only a document ID display that ID.
+
+`execute_program` accepts an optional `purpose` for scripts, custom binaries and opaque API calls. Use it for a short, user-facing reason. For example, a GraphQL request can show `gh.exe：调用 GitHub GraphQL API · 用途：读取上游讨论`. The server displays this as a caller statement alongside the action it recognizes. It flattens line breaks, bounds the text and keeps it out of the child process inputs. The formatter uses selected arguments for recognized commands. GitHub summary extraction skips comment bodies, GraphQL payloads and URL query strings. For a batch that makes externally visible changes, the caller can state the action and target once before the batch so the user sees it while tool rows are collapsed.
 
 ## Result metadata
 
-The MCP `tools/call` result keeps the original `content` array and adds:
+The MCP `tools/call` result includes presentation metadata.
 
 ```json
 {
@@ -27,7 +31,7 @@ The MCP `tools/call` result keeps the original `content` array and adds:
 }
 ```
 
-This field is presentation metadata. A host should retain it for its UI and keep it out of model context. Cordonix does not add a summary field to tool inputs, `content`, `structuredContent`, or CLI `--request` operation results. It makes no model request. The formatter uses a 512-byte output buffer, bounded string/path/argument scans and code point boundaries; it never reads a script or queries another process to explain a command. The metadata adds a small local protocol payload, rather than another model task.
+The `execute_program` MCP response also puts `call_summary` first in the JSON shown when the result is expanded. Clients can keep parsing the original status and output fields from the same text block. Other tools expose their summary in metadata and progress. CLI `--request` continues to return the operation JSON directly. The formatter uses a 512-byte buffer and truncates on UTF-8 code point boundaries. It derives its text locally from the request.
 
 ## Progress before execution
 
@@ -66,6 +70,6 @@ The final tool result carries the same summary. Tokens may be strings or numbers
 
 A client can use the progress message while running and result `_meta["cordonix/summary"]` after completion, falling back to the fixed tool title. Grouped calls can list their individual summaries without asking the model to write another overview. Cordonix cannot force a host to replace its collapsed-row labels.
 
-The formatter tests exercise real C output, including command meaning, Unicode truncation and literal paths. Real MCP stdio checks cover the metadata envelope, progress ordering and exact tokens, unchanged file/process content and validation errors. Model API calls are not needed for these tests. Desktop rendering, token accounting in a particular host, release publication and installed-client adoption remain separate gates.
+The formatter tests exercise command meaning, Unicode truncation and literal paths. Real MCP stdio checks cover metadata, progress ordering and exact tokens, execution summaries with and without a progress token, and the original status and output fields on success and validation failure. Desktop collapsed-row rendering and adoption by the installed runtime are separate acceptance checks.
 
 OpenAI's [tool result reference](https://developers.openai.com/apps-sdk/reference/#tool-results) describes `_meta` as component-only metadata, distinct from model-visible `content` and `structuredContent`. That documented separation does not by itself establish that a particular Codex desktop version will render this custom summary key.

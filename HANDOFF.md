@@ -1,5 +1,11 @@
 # Handoff
 
+## Execution summaries (2026-12-01, Asia/Shanghai)
+
+The linked HealthChecks chat used `execute_program` for both GitHub API calls and public Issue or PR comments. The shared C11 formatter now shows `gh`, the requested action and a repository or item number when it can derive one. `execute_program` accepts an optional `purpose` and puts `call_summary` first in MCP result JSON. The same summary remains available through result metadata and opt-in progress. GitHub tests use formatter inputs or invalid execution arguments to exercise the presentation without a live write.
+
+Windows `eng/test.cmd` passed with MSVC C11, including 201 MCP stdio checks. An independent fresh stdio connection to `build/bin/cdx.exe` confirmed `purpose` discovery and the first `call_summary` field on a validation failure without a progress token. Codex Desktop rendering and adoption of the development build by the installed launcher are pending.
+
 ## v0.6.2 release and local adoption (2026-11-20, Asia/Shanghai)
 
 Committed the named `read_files` contract as `a5dbf48`, fixed the portable

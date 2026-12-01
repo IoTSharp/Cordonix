@@ -85,6 +85,7 @@ static const char *command_action(const char *command, int dotnet) {
     static const struct { const char *command, *action; } git[] = {
         {"status", "查看仓库修改状态"}, {"diff", "查看代码差异"}, {"log", "查看提交历史"},
         {"show", "查看提交或文件内容"}, {"rev-parse", "查询仓库或提交标识"}, {"ls-remote", "查询远端引用"},
+        {"ls-tree", "查看 Git 树中的文件"}, {"grep", "搜索 Git 跟踪内容"},
         {"check-ignore", "检查忽略规则"}, {"fetch", "获取远端提交"}, {"pull", "拉取并整合远端提交"},
         {"push", "推送提交到远端"}, {"add", "暂存文件改动"}, {"commit", "创建 Git 提交"}
     };
@@ -103,10 +104,119 @@ static const char *command_action(const char *command, int dotnet) {
     return "运行程序";
 }
 
+static int github_repo(const char *value, size_t length) {
+    size_t i;
+    int slash = 0;
+    if (length < 3 || length > 140) return 0;
+    for (i = 0; i < length; ++i) {
+        char ch = value[i];
+        if (ch == '/' && !slash && i > 0 && i + 1 < length) slash = 1;
+        else if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                   (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return 0;
+    }
+    return slash;
+}
+
+static const char *github_issue_or_pr(const cdx_json *json, int node, int pr, char *target, size_t capacity) {
+    const char *verb = arg_text(json, node), *repo = "", *number = "", *action;
+    unsigned count;
+    if (!strcmp(verb, "list")) action = pr ? "列出 PR" : "列出 Issue";
+    else if (!strcmp(verb, "view")) action = pr ? "查看 PR" : "查看 Issue";
+    else if (pr && !strcmp(verb, "diff")) action = "查看 PR 差异";
+    else if (pr && !strcmp(verb, "checks")) action = "查看 PR 检查结果";
+    else if (!strcmp(verb, "comment")) action = pr ? "发布 PR 评论" : "发布 Issue 评论";
+    else if (!strcmp(verb, "create")) action = pr ? "创建 PR" : "创建 Issue";
+    else if (pr && !strcmp(verb, "merge")) action = "合并 PR";
+    else return pr ? "执行 GitHub PR 操作" : "执行 GitHub Issue 操作";
+    for (count = 0; node >= 0 && count < 64u; ++count) {
+        const char *arg;
+        size_t digits;
+        node = json->nodes[node].next;
+        if (node < 0) break;
+        arg = arg_text(json, node);
+        if (!strcmp(arg, "-R") || !strcmp(arg, "--repo")) {
+            node = json->nodes[node].next;
+            repo = arg_text(json, node);
+        } else if (!strncmp(arg, "--repo=", 7)) repo = arg + 7;
+        else if (!strcmp(arg, "-b") || !strcmp(arg, "--body") || !strcmp(arg, "-F") || !strcmp(arg, "--body-file"))
+            node = json->nodes[node].next;
+        else if (!strcmp(verb, "comment") && (!strcmp(arg, "--edit-last") || !strcmp(arg, "--delete-last")))
+            action = pr ? "修改已有 PR 评论" : "修改已有 Issue 评论";
+        else if (count == 0u && strcmp(verb, "list") && strcmp(verb, "create")) {
+            digits = strspn(arg, "0123456789");
+            if (digits && digits <= 20u && !arg[digits]) number = arg;
+        }
+    }
+    if (!github_repo(repo, strlen(repo))) repo = "";
+    (void)snprintf(target, capacity, "%s%s%s%s", repo, *repo && *number ? " " : "", *number ? "#" : "", number);
+    return action;
+}
+
+static const char *github_api(const cdx_json *json, int node, char *target, size_t capacity) {
+    const char *endpoint = arg_text(json, node), *method = NULL;
+    const char *owner, *slash, *resource, *number = "";
+    size_t repo_length, resource_length, digits = 0;
+    unsigned count;
+    int fields = 0, known_flags = 1;
+    if (!strcmp(endpoint, "graphql")) return "调用 GitHub GraphQL API";
+    if (!strncmp(endpoint, "repos/", 6)) {
+        owner = endpoint + 6;
+        slash = strchr(owner, '/');
+        if (slash) {
+            resource = slash + 1 + strcspn(slash + 1, "/?#");
+            repo_length = (size_t)(resource - owner);
+            if (github_repo(owner, repo_length)) {
+                if (*resource == '/') {
+                    ++resource;
+                    resource_length = strspn(resource, "abcdefghijklmnopqrstuvwxyz-");
+                    if (resource_length > 24u || !strchr("/?#", resource[resource_length])) resource_length = 0;
+                    if (resource[resource_length] == '/' &&
+                        ((resource_length == 5u && !memcmp(resource, "pulls", 5u)) ||
+                         (resource_length == 6u && !memcmp(resource, "issues", 6u)))) {
+                        number = resource + resource_length + 1u;
+                        digits = strspn(number, "0123456789");
+                        if (digits > 20u || !strchr("/?#", number[digits])) digits = 0;
+                    }
+                } else resource_length = 0;
+                (void)snprintf(target, capacity, "%.*s%s%.*s%s%.*s", (int)repo_length, owner,
+                    resource_length ? " · " : "", (int)resource_length, resource,
+                    digits ? " #" : "", (int)digits, number);
+            }
+        }
+    }
+    for (count = 0; node >= 0 && count < 64u; ++count) {
+        const char *arg;
+        node = json->nodes[node].next;
+        if (node < 0) break;
+        arg = arg_text(json, node);
+        if (!strcmp(arg, "-X") || !strcmp(arg, "--method")) {
+            node = json->nodes[node].next;
+            method = arg_text(json, node);
+        } else if (!strncmp(arg, "--method=", 9)) method = arg + 9;
+        else if (!strcmp(arg, "-f") || !strcmp(arg, "-F") || !strcmp(arg, "--raw-field") || !strcmp(arg, "--field") || !strcmp(arg, "--input")) {
+            fields = 1;
+            node = json->nodes[node].next;
+        } else if (!strncmp(arg, "--field=", 8) || !strncmp(arg, "--raw-field=", 12) || !strncmp(arg, "--input=", 8)) fields = 1;
+        else if (!strcmp(arg, "--jq") || !strcmp(arg, "-q") || !strcmp(arg, "-H") || !strcmp(arg, "--header") ||
+                 !strcmp(arg, "--hostname") || !strcmp(arg, "--cache") || !strcmp(arg, "--template")) node = json->nodes[node].next;
+        else if (strcmp(arg, "--paginate") && strcmp(arg, "--slurp") && strcmp(arg, "--silent") && strcmp(arg, "--include")) known_flags = 0;
+    }
+    if (!known_flags || count == 64u || !*endpoint || *endpoint == '-') return "调用 GitHub REST API";
+    if (!method) method = fields ? "POST" : "GET";
+    if (method && !strcmp(method, "GET")) return "查询 GitHub REST API（GET）";
+    if (method && !strcmp(method, "HEAD")) return "查询 GitHub REST API（HEAD）";
+    if (method && !strcmp(method, "POST")) return "调用 GitHub REST API（POST）";
+    if (method && !strcmp(method, "PUT")) return "调用 GitHub REST API（PUT）";
+    if (method && !strcmp(method, "PATCH")) return "调用 GitHub REST API（PATCH）";
+    if (method && !strcmp(method, "DELETE")) return "调用 GitHub REST API（DELETE）";
+    return "调用 GitHub REST API";
+}
+
 static void program_summary(const cdx_json *json, int arguments, char *summary) {
-    char program[72], context[96], target[160] = "";
+    char program[72], context[96], target[160] = "", purpose[96];
     int first = first_arg(json, arguments, "args"), node = first;
     const char *arg = arg_text(json, first), *action = "运行程序";
+    const char *reason = text_arg(json, arguments, "purpose");
     unsigned count;
     short_path(program, sizeof(program), text_arg(json, arguments, "program"), 1);
     short_path(context, sizeof(context), text_arg(json, arguments, "cwd"), 1);
@@ -114,6 +224,13 @@ static void program_summary(const cdx_json *json, int arguments, char *summary) 
     else if (!strcmp(arg, "--help") || !strcmp(arg, "-h") || !strcmp(arg, "/?")) action = "查看程序帮助";
     else if (named(program, "git")) action = command_action(git_command(json, first, context, sizeof(context)), 0);
     else if (named(program, "dotnet")) action = command_action(arg, 1);
+    else if (named(program, "gh")) {
+        node = first >= 0 ? json->nodes[first].next : -1;
+        if (!strcmp(arg, "issue") || !strcmp(arg, "pr"))
+            action = github_issue_or_pr(json, node, !strcmp(arg, "pr"), target, sizeof(target));
+        else if (!strcmp(arg, "api")) action = github_api(json, node, target, sizeof(target));
+        else action = "运行 GitHub CLI";
+    } else if (named(program, "curl")) action = "执行 HTTP 请求";
     else if (named(program, "where")) {
         char second[72] = "";
         action = "查找程序路径";
@@ -140,8 +257,9 @@ static void program_summary(const cdx_json *json, int arguments, char *summary) 
         if (*arg && *arg != '-') short_path(target, sizeof(target), arg, 2);
         else if (!strcmp(arg, "-m")) short_path(target, sizeof(target), arg_text(json, first >= 0 ? json->nodes[first].next : -1), 1);
     }
-    (void)snprintf(summary, CDX_CALL_SUMMARY_BYTES, "%s：%s%s%s%s%s", *program ? program : "未指定程序", action,
-        *target ? " · " : "", target, *context ? " · " : "", context);
+    short_text(purpose, sizeof(purpose), reason, strlen(reason));
+    (void)snprintf(summary, CDX_CALL_SUMMARY_BYTES, "%s：%s%s%s%s%s%s%s", *program ? program : "未指定程序", action,
+        *target ? " · " : "", target, *context ? " · " : "", context, *purpose ? " · 用途：" : "", purpose);
 }
 
 void cdx_summarize_call(const char *operation, const cdx_json *json, int arguments,
@@ -219,4 +337,23 @@ int cdx_summary_progress(const cdx_json *json, int params, const char *summary, 
 void cdx_summary_metadata(const char *summary, cdx_json_output *output) {
     cdx_json_raw(output, ",\"_meta\":{\"" CDX_CALL_SUMMARY_META "\":");
     cdx_json_quote(output, summary, strlen(summary)); cdx_json_raw(output, "}");
+}
+
+void cdx_quote_tool_result(cdx_json_output *output, const cdx_json_output *data, const char *call_summary) {
+    static const char limited[] = "{\"status\":\"output_limit\"}";
+    const char *body = data->failed || !data->data ? limited : data->data;
+    size_t length = body == limited ? sizeof(limited) - 1u : data->size;
+    if (call_summary && length > 2u && body[0] == '{') {
+        cdx_json_output visible;
+        cdx_json_output_init(&visible);
+        cdx_json_raw(&visible, "{\"call_summary\":");
+        cdx_json_quote(&visible, call_summary, strlen(call_summary));
+        cdx_json_raw(&visible, ",");
+        cdx_json_rawn(&visible, body + 1, length - 1u);
+        if (visible.failed) cdx_json_quote(output, body, length);
+        else cdx_json_quote(output, visible.data, visible.size);
+        cdx_json_output_free(&visible);
+        return;
+    }
+    cdx_json_quote(output, body, length);
 }

@@ -183,7 +183,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 
 MCP tool definitions include a human-readable `title`, such as `执行本地程序`, `编辑文本（仅内存）` and `提交文件到磁盘`. Tool identifiers stay unchanged. Titles are fixed; Cordonix separately derives a short summary from each call's existing arguments, such as `git.exe：查看仓库修改状态 · Cordonix` or `读取文件 · Services/DingTalkOptions.cs · 第 61～90 行`.
 
-The summary is returned in result `_meta["cordonix/summary"]` and sent before execution as a standard progress message when the client supplies `_meta.progressToken`. Formatting is bounded C11 code with no model request, new input field, file inspection or repeated summary in model-visible `content`. The client chooses whether to show it in collapsed rows; desktop adoption remains a separate gate. See [call summaries and the client contract](docs/call-summaries.md).
+The summary is returned in result `_meta["cordonix/summary"]` and sent before execution as a standard progress message when the client supplies `_meta.progressToken`. `execute_program` also puts `call_summary` first in its expanded MCP result. It recognizes GitHub CLI queries, comments and other common commands. An optional `purpose` describes the reason for a call, including opaque scripts and API requests. The client controls what appears in collapsed rows. See [call summaries and the client contract](docs/call-summaries.md).
 
 ## Execution boundaries
 
