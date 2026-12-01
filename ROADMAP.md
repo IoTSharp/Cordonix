@@ -1,6 +1,6 @@
 # Cordonix Roadmap
 
-## v0.7.0 native Windows installation and startup
+## v0.7.1 native Windows installation and startup
 
 The Windows installation, stable MCP startup, and two-phase updates run through native Cordonix and Windows system curl and tar. Fresh connections use the stable executable documented in the installer receipt. The native installer has a separate acceptance gate. Repository authoring scripts, historical compatibility checks, and project-specific scripts are follow-on migration work.
 

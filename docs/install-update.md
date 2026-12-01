@@ -1,6 +1,6 @@
 # Cordonix 安装与自动更新
 
-把[安装提示词](../examples/cordonix-install-update-prompt.md)复制给 AI，或让 AI 读取这个链接。Windows x64 从 v0.7.0 起用正式包中的原生 `cdx.exe` 安装，稳定入口为 `cdx-launch.exe`。Windows 安装、启动、每日检查和待安装更新使用 Cordonix 和系统自带的 `curl.exe`/`tar.exe`。Linux x64 使用 `install.sh`、Python 3.9+ 标准库及 GNU timeout。两端默认在每天首次启动时检查并下载验证后的更新，在下一次稳定入口调用时应用。显式关闭自动更新的设置会保留。
+把[安装提示词](../examples/cordonix-install-update-prompt.md)复制给 AI，或让 AI 读取这个链接。Windows x64 从 v0.7.1 起用正式包中的原生 `cdx.exe` 安装，稳定入口为 `cdx-launch.exe`。Windows 安装、启动、每日检查和待安装更新使用 Cordonix 和系统自带的 `curl.exe`/`tar.exe`。Linux x64 使用 `install.sh`、Python 3.9+ 标准库及 GNU timeout。两端默认在每天首次启动时检查并下载验证后的更新，在下一次稳定入口调用时应用。显式关闭自动更新的设置会保留。
 
 ## 下载入口
 
@@ -25,7 +25,7 @@ Linux 发布包由 Ubuntu 24.04 构建，动态链接 glibc；其他发行版需
 
 ## Windows
 
-1. 在 Release 选择 v0.7.0 或更高的稳定版本。下载同一发布源的 `cordonix-<version>-win-x64.zip` 和同名 `.sha256`。核对校验文件里的完整文件名，用本地 SHA-256 工具核对原始 ZIP。需要验证构建来源时读取同名 Sigstore bundle。校验通过后解压到独占临时目录。
+1. 在 Release 选择 v0.7.1 或更高的稳定版本。下载同一发布源的 `cordonix-<version>-win-x64.zip` 和同名 `.sha256`。核对校验文件里的完整文件名，用本地 SHA-256 工具核对原始 ZIP。需要验证构建来源时读取同名 Sigstore bundle。校验通过后解压到独占临时目录。
 2. 以绝对路径运行解压后的 `cdx.exe`，把参数作为独立 argv 传入。首次安装可用现有终端或执行器，已有 Cordonix 就用 `execute_program`。首次启动的原生安装器查询同一发布系列，验证所选包与运行时身份并建立用户目录安装。
 
 ```text

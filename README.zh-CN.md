@@ -1,6 +1,6 @@
 # Cordonix
 
-0.7.0 提供原生 Windows 安装、稳定 MCP 启动和两阶段每日更新。安装及旧配置迁移见[安装说明](docs/install-update.md)，日常工具调用见[Windows 工作流迁移](docs/shell-free-workflows.md)。
+0.7.1 提供原生 Windows 安装、稳定 MCP 启动和两阶段每日更新。安装及旧配置迁移见[安装说明](docs/install-update.md)，日常工具调用见[Windows 工作流迁移](docs/shell-free-workflows.md)。
 
 0.6.2 提供[单文档顺序批量编辑](docs/single-document-edit-batches.md)、显式 MCP 工具配置、
 可回读原始输出的执行摘要，以及分两阶段完成的每日启动更新。

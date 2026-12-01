@@ -1,6 +1,6 @@
 # Handoff
 
-## v0.7.0 native Windows installation
+## v0.7.1 native Windows installation
 
 The standard Windows path starts from the verified release ZIP and registers `cdx-launch.exe --launch --mcp`. The install/update contract, copyable prompt and structured workflow mapping are in [installation](docs/install-update.md), [prompt](examples/cordonix-install-update-prompt.md), and [migration](docs/shell-free-workflows.md). The Windows loopback acceptance calls native binaries with a System32-only child PATH and checks read-only discovery, mirror fallback, SHA-256 rejection, installation, the two update phases, MCP stdout and opt-out. Existing Windows packaging and compatibility gates remain part of release CI.
 

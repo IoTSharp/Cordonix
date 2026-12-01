@@ -1,7 +1,7 @@
 # Cordonix
 
 Windows installation, stable MCP startup and daily updates use the native
-`cdx.exe --install` and `cdx-launch.exe --launch --mcp` entry points in 0.7.0.
+`cdx.exe --install` and `cdx-launch.exe --launch --mcp` entry points in 0.7.1.
 See [installation and migration](docs/install-update.md) and
 [structured Windows workflows](docs/shell-free-workflows.md).
 

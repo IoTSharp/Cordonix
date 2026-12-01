@@ -220,14 +220,14 @@ static int system_tools(installation *state) {
            join_path(state->tar, system, L"tar.exe") && regular(state->curl) && regular(state->tar);
 }
 
-static int run_child(const installation *state, const wchar_t *program, const wchar_t *const *args,
+static int run_child(const installation *state, const wchar_t *cwd, const wchar_t *program, const wchar_t *const *args,
                      size_t count, unsigned timeout, size_t output, cdx_exec_result *result) {
     cdx_exec_request req = {0};
     ULONGLONG now = GetTickCount64();
     cdx_result_init(result);
     if (now >= state->deadline) return 0;
     req.program = program;
-    req.cwd = state->root;
+    req.cwd = cwd;
     req.args = args;
     req.arg_count = count;
     req.timeout_ms = state->deadline - now < timeout ? (unsigned)(state->deadline - now) : timeout;
@@ -251,7 +251,7 @@ static int download(const installation *state, const wchar_t *url, const wchar_t
     if (*state->proxy) { args[count++] = L"--noproxy"; args[count++] = L""; }
     if (destination) { args[count++] = L"--output"; args[count++] = destination; }
     args[count++] = L"--"; args[count++] = url;
-    return run_child(state, state->curl, args, count, 26500, destination ? 16384 : limit + 4096u, result) &&
+    return run_child(state, state->root, state->curl, args, count, 26500, destination ? 16384 : limit + 4096u, result) &&
            (destination || result->stdout_bytes.size <= limit);
 }
 
@@ -431,26 +431,60 @@ static int safe_archive_path(char *name) {
     return part == name + n || (name[n - 1] != '.' && name[n - 1] != ' ');
 }
 
-static int check_archive_list(const installation *state, const wchar_t *archive, int verbose) {
-    const wchar_t *args[] = {verbose ? L"-tvf" : L"-tf", archive};
-    cdx_exec_result result;
-    char *row, *context;
-    unsigned count = 0;
-    unsigned long long total = 0;
-    int ok = run_child(state, state->tar, args, 2, 12500, 65536, &result) && result.stdout_bytes.size > 0;
-    if (ok) {
-        row = strtok_s((char *)result.stdout_bytes.data, "\r\n", &context);
-        for (; row && count < 160; row = strtok_s(NULL, "\r\n", &context), ++count) {
-            unsigned long long size = 0;
-            if (verbose) {
-                if ((*row != '-' && *row != 'd') || sscanf_s(row, "%*s %*s %*s %*s %llu", &size) != 1 ||
-                    size > ARCHIVE_CAP - total) break;
-                total += size;
-            } else if (!safe_archive_path(row)) break;
-        }
-        ok = !row && count > 0;
+static unsigned zip_u16(const unsigned char *bytes) {
+    return (unsigned)bytes[0] | ((unsigned)bytes[1] << 8);
+}
+
+static unsigned zip_u32(const unsigned char *bytes) {
+    return zip_u16(bytes) | (zip_u16(bytes + 2) << 16);
+}
+
+static int check_archive(const wchar_t *archive) {
+    unsigned char tail[65535 + 22], entry[46];
+    FILE *file = NULL;
+    long length, tail_length, offset, central_end;
+    unsigned count, total = 0;
+    int ok = 0;
+    ULONGLONG deadline = GetTickCount64() + 3000u;
+    if (_wfopen_s(&file, archive, L"rb")) return 0;
+    if (fseek(file, 0, SEEK_END) || (length = ftell(file)) < 22 || length > ARCHIVE_CAP) goto done;
+    tail_length = length < (long)sizeof(tail) ? length : (long)sizeof(tail);
+    if (fseek(file, length - tail_length, SEEK_SET) ||
+        fread(tail, 1, (size_t)tail_length, file) != (size_t)tail_length) goto done;
+    for (offset = tail_length - 22; offset >= 0 && GetTickCount64() < deadline; --offset) {
+        if (zip_u32(tail + offset) == 0x06054b50u &&
+            zip_u16(tail + offset + 20) == (unsigned)(tail_length - offset - 22)) break;
     }
-    cdx_result_free(&result);
+    if (offset < 0 || GetTickCount64() >= deadline) goto done;
+    count = zip_u16(tail + offset + 10);
+    {
+        unsigned central_size = zip_u32(tail + offset + 12);
+        unsigned central_start = zip_u32(tail + offset + 16);
+        central_end = length - tail_length + offset;
+        if (zip_u32(tail + offset + 4) || zip_u16(tail + offset + 8) != count ||
+            !count || count > 160 || central_start >= (unsigned)central_end ||
+            central_size != (unsigned)central_end - central_start || fseek(file, (long)central_start, SEEK_SET)) goto done;
+    }
+    for (unsigned i = 0; i < count && GetTickCount64() < deadline; ++i) {
+        char name[240];
+        unsigned size, name_length, skip, type;
+        if (fread(entry, 1, sizeof(entry), file) != sizeof(entry) || zip_u32(entry) != 0x02014b50u) goto done;
+        size = zip_u32(entry + 24);
+        name_length = zip_u16(entry + 28);
+        skip = zip_u16(entry + 30) + zip_u16(entry + 32);
+        type = (zip_u32(entry + 38) >> 16) & 0170000u;
+        if (!name_length || name_length >= sizeof(name) || size > ARCHIVE_CAP - total ||
+            (zip_u16(entry + 8) & 1u) || zip_u16(entry + 34) ||
+            (type && type != 0100000u && type != 0040000u) ||
+            fread(name, 1, name_length, file) != name_length || memchr(name, 0, name_length)) goto done;
+        name[name_length] = '\0';
+        if (!safe_archive_path(name) || fseek(file, (long)skip, SEEK_CUR)) goto done;
+        total += size;
+        if (ftell(file) > central_end) goto done;
+    }
+    ok = GetTickCount64() < deadline && ftell(file) == central_end;
+done:
+    fclose(file);
     return ok;
 }
 
@@ -465,7 +499,7 @@ static int validate_binary(const installation *state, const wchar_t *directory, 
     int ok;
     if (!regular(exe)) return 0;
     sprintf_s(expected, sizeof(expected), "Cordonix cdx %s", version);
-    ok = run_child(state, exe, version_args, 1, 5000, 4096, &result) &&
+    ok = run_child(state, state->root, exe, version_args, 1, 5000, 4096, &result) &&
          result.stdout_bytes.size >= strlen(expected) &&
          !memcmp(result.stdout_bytes.data, expected, strlen(expected)) &&
          strspn((const char *)result.stdout_bytes.data + strlen(expected), "\r\n") ==
@@ -478,7 +512,7 @@ static int validate_binary(const installation *state, const wchar_t *directory, 
     cdx_json_output_free(&request);
     if (!ok) return 0;
     info_args[1] = path;
-    ok = run_child(state, exe, info_args, 2, 5000, 8192, &result);
+    ok = run_child(state, state->root, exe, info_args, 2, 5000, 8192, &result);
     if (ok) {
         ok = cdx_json_parse(&info, (const char *)result.stdout_bytes.data, result.stdout_bytes.size) &&
              !strcmp(json_string(&info, 0, "status"), "ok") &&
@@ -495,23 +529,47 @@ static int validate_binary(const installation *state, const wchar_t *directory, 
 
 static int publish_release(const installation *state, const release *item, const char *old) {
     wchar_t archive[PATH_CAP], temporary[PATH_CAP], directory[PATH_CAP], versions[PATH_CAP], executable[PATH_CAP];
-    wchar_t identifier[40];
-    const wchar_t *args[] = {L"-xf", archive, L"-C", temporary};
+    wchar_t identifier[40], staged_archive[PATH_CAP];
+    const wchar_t *args[] = {L"-xf", L".cdx-package.zip", L"--exclude", L".cdx-package.zip"};
     GUID guid;
     cdx_exec_result result;
     ULONGLONG cleanup_deadline;
     unsigned remaining = 512;
     int ok;
-    if (!join_path(archive, state->root, ARCHIVE) || !hash_matches(archive, item->hash) ||
-        !check_archive_list(state, archive, 0) || !check_archive_list(state, archive, 1) ||
+    if (!join_path(archive, state->root, ARCHIVE) || !hash_matches(archive, item->hash) || !check_archive(archive)) {
+        fputs("Cordonix could not verify the ZIP digest or archive inventory.\n", stderr);
+        return 0;
+    }
+    if (
         !version_path(state, item->version, directory) || !join_path(versions, state->root, L"versions") ||
         FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(&guid, identifier, 40) ||
         swprintf_s(temporary, PATH_CAP, L"%ls\\.native-stage-%ls", state->root, identifier) <= 0 ||
         !CreateDirectoryW(temporary, NULL)) return 0;
-    ok = run_child(state, state->tar, args, 4, 20000, 16384, &result);
-    cdx_result_free(&result);
-    if (ok) ok = join_path(executable, temporary, L"cdx.exe") && validate_binary(state, temporary, executable, item->version);
-    if (ok) ok = make_directory(versions) && MoveFileExW(temporary, directory, MOVEFILE_WRITE_THROUGH);
+    ok = join_path(staged_archive, temporary, L".cdx-package.zip") &&
+         CreateHardLinkW(staged_archive, archive, NULL);
+    if (ok) {
+        ok = run_child(state, temporary, state->tar, args, 4, 20000, 16384, &result);
+        cdx_result_free(&result);
+        if (!DeleteFileW(staged_archive)) ok = 0;
+    }
+    if (!ok) fputs("Cordonix could not extract the verified ZIP.\n", stderr);
+    if (ok) {
+        ok = join_path(executable, temporary, L"cdx.exe") && validate_binary(state, temporary, executable, item->version);
+        if (!ok) fputs("Cordonix could not verify the extracted runtime identity.\n", stderr);
+    }
+    if (ok) {
+        ok = 0;
+        if (make_directory(versions)) {
+            for (unsigned attempt = 0; attempt < 6 && GetTickCount64() < state->deadline; ++attempt) {
+                DWORD error;
+                if (MoveFileExW(temporary, directory, MOVEFILE_WRITE_THROUGH)) { ok = 1; break; }
+                error = GetLastError();
+                if (error != ERROR_ACCESS_DENIED && error != ERROR_SHARING_VIOLATION) break;
+                Sleep(200);
+            }
+        }
+        if (!ok) fputs("Cordonix could not publish the verified version directory.\n", stderr);
+    }
     if (!ok) {
         cleanup_deadline = GetTickCount64() + 2000;
         (void)remove_owned_tree(temporary, 0, &remaining, cleanup_deadline);

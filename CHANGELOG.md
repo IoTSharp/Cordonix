@@ -2,10 +2,11 @@
 
 ## Unreleased
 
-## 0.7.0 - 2026-12-01
+## 0.7.1 - 2026-12-01
 
 - Added a native Windows installer and stable launch entry with GitHub/Gitee fallback, exact release checksum and runtime identity checks, and bounded two-phase automatic updates.
 - Updated Codex registration examples, installation prompts and Windows workflow guidance. Added a hosted gate that exercises native installation, fallback, digest rejection, and a pending upgrade followed by a real MCP handshake.
+- Verified the Windows migration guide in both archive manifests. This correction supersedes the v0.7.0 tag, whose package gate stopped publication.
 
 ## 0.6.3 - 2026-12-01
 
