@@ -88,6 +88,10 @@ void cdx_result_init(cdx_exec_result *result);
 void cdx_result_free(cdx_exec_result *result);
 const char *cdx_status_name(cdx_status status);
 cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result);
+#ifdef _WIN32
+/* Serialize already validated native argv for CreateProcessW. The caller frees it. */
+wchar_t *cdx_win32_build_command(const cdx_exec_request *request);
+#endif
 
 #ifdef __cplusplus
 }

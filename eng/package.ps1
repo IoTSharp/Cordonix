@@ -183,6 +183,7 @@ try {
         'examples/read-files.json' = Join-Path $SourceRoot 'examples\read-files.json'
         'docs/execution-boundaries.md' = Join-Path $SourceRoot 'docs\execution-boundaries.md'
         'docs/install-update.md' = Join-Path $SourceRoot 'docs\install-update.md'
+        'docs/shell-free-workflows.md' = Join-Path $SourceRoot 'docs\shell-free-workflows.md'
         'install/install.ps1' = Join-Path $SourceRoot 'install\install.ps1'
         'install/install.sh' = Join-Path $SourceRoot 'install\install.sh'
         'examples/codex-config.toml' = Join-Path $SourceRoot 'examples\codex-config.toml'

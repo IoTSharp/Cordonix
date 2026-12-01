@@ -1,5 +1,10 @@
 # Cordonix
 
+Windows installation, stable MCP startup and daily updates use the native
+`cdx.exe --install` and `cdx-launch.exe --launch --mcp` entry points in 0.7.0.
+See [installation and migration](docs/install-update.md) and
+[structured Windows workflows](docs/shell-free-workflows.md).
+
 The released 0.6.2 tree includes deterministic [project facts, failure-loop reminders and diagnostic views](HANDOFF.md#cdx-14def-local-implementation-batch-2026-11-15-asia-shanghai), native `current_time`, named `read_files` sections and SSH/SCP compatibility launchers. It advertises 39 tools (31 in `local-code`).
 
 Version 0.6.3 adds visible `execute_program` summaries and caller-supplied purpose. Windows and Linux release checks passed from clean source `e68e587`. A fresh Codex App Server session on this computer returned an execution summary through the configured stable launcher.

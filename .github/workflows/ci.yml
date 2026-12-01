@@ -18,6 +18,9 @@ jobs:
       - name: Compile C11 and exercise native processes, encodings and MCP
         shell: cmd
         run: eng\test.cmd
+      - name: Verify Windows native installation and daily update
+        shell: cmd
+        run: python -X utf8 -B tests\acceptance\windows_native_install.py build\bin\cdx.exe build\native-install-ci
       - name: Compare real batch reads and HTTP representations
         shell: pwsh
         run: python tests/acceptance/three_stage_baseline.py --executable build/bin/cdx.exe --output build/three-stage-ci-windows.json

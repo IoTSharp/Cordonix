@@ -1,10 +1,9 @@
-# Installed Windows example: replace both paths with existing absolute paths.
-# PowerShell 7 may be installed through Microsoft Store instead of Program Files.
+# Installed Windows example. Replace the command with the installer receipt's launcher path.
 # The stable launcher reads current.json, so later installed versions need no path edit.
 [mcp_servers.cordonix]
-command = 'C:\Program Files\PowerShell\7\pwsh.exe'
-args = [ '-NoProfile', '-File', 'C:\Users\YOUR_USER\AppData\Local\Cordonix\launch.ps1', '--mcp' ]
-startup_timeout_sec = 15
+command = 'C:\Users\YOUR_USER\AppData\Local\Cordonix\cdx-launch.exe'
+args = ['--launch', '--mcp']
+startup_timeout_sec = 60
 tool_timeout_sec = 300
 
 # No fixed allow-list: expose the tools advertised by the connected runtime.

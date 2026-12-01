@@ -48,4 +48,5 @@ src\cdx-protocol\vnc.c
 src\cdx-protocol\tools.c
 src\cdx-protocol\tool_profiles.c
 src\cdx-cli\main.c
+src\cdx-cli\install_win32.c
 src\cdx-cli\phone_ui_win32.c

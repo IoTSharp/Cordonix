@@ -2,6 +2,7 @@
 #include "cdx/presentation.h"
 #include "cdx/version.h"
 #include "request_queue.h"
+#include "install_win32.h"
 #include "cdx/phone.h"
 #include "cdx/screenshot.h"
 #include "cdx/vnc.h"
@@ -391,8 +392,8 @@ static int check_upgrade(const wchar_t *root) {
         }
         *part = L'\0';
     }
-    if (wcscat_s(path, 32768u, L"\\update-request.json")) goto done;
-    result = run_request(path, 1);
+    if (cdx_install_native_present(path)) result = cdx_install_native_check(path);
+    else if (!wcscat_s(path, 32768u, L"\\update-request.json")) result = run_request(path, 1);
 done:
     free(path);
     return result;
@@ -402,7 +403,9 @@ int wmain(int argc, wchar_t **argv) {
     int result;
     (void)_setmode(_fileno(stdin), _O_BINARY); (void)_setmode(_fileno(stdout), _O_BINARY);
     InitializeCriticalSection(&output_lock);
-    if (argc == 2 && !wcscmp(argv[1], L"--mcp")) result = run_mcp(CDX_TOOL_PROFILE_FULL);
+    if (argc >= 2 && !wcscmp(argv[1], L"--install")) result = cdx_install_native(argc - 2, argv + 2);
+    else if (argc >= 3 && !wcscmp(argv[1], L"--launch")) result = cdx_install_native_launch(argc - 2, argv + 2);
+    else if (argc == 2 && !wcscmp(argv[1], L"--mcp")) result = run_mcp(CDX_TOOL_PROFILE_FULL);
     else if (argc == 4 && !wcscmp(argv[1], L"--mcp") && !wcscmp(argv[2], L"--tool-profile")) {
         cdx_tool_profile profile;
         if (!wcscmp(argv[3], L"full")) profile = CDX_TOOL_PROFILE_FULL;
@@ -419,7 +422,7 @@ int wmain(int argc, wchar_t **argv) {
     else if (argc == 3 && !wcscmp(argv[1], L"--request")) result = run_request(argv[2], 0);
     else if (argc == 2 && !wcscmp(argv[1], L"--checkupgrade")) result = check_upgrade(NULL);
     else if (argc == 4 && !wcscmp(argv[1], L"--checkupgrade") && !wcscmp(argv[2], L"--install-root")) result = check_upgrade(argv[3]);
-    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
+    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
     else if (argc == 2 && !wcscmp(argv[1], L"--version")) { (void)puts(CDX_VERSION_TEXT); result = 0; }
     else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
     DeleteCriticalSection(&output_lock); return result;

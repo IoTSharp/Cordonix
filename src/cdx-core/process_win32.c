@@ -49,7 +49,6 @@ typedef struct cdx_owned_process {
 } cdx_owned_process;
 
 static DWORD cdx_validate_request(const cdx_exec_request *request);
-static wchar_t *cdx_build_command(const cdx_exec_request *request);
 static int cdx_start(const cdx_exec_request *request, wchar_t *command, cdx_owned_process *owned, cdx_exec_result *result);
 static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *owned, cdx_exec_result *result, ULONGLONG deadline);
 static void cdx_cleanup(cdx_owned_process *owned, cdx_exec_result *result);
@@ -69,7 +68,7 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
         result->status = CDX_CANCELLED;
         return result->status;
     }
-    command = cdx_build_command(request);
+    command = cdx_win32_build_command(request);
     if (!command) {
         result->win32_error = GetLastError();
         return result->status;
@@ -255,7 +254,7 @@ static int cdx_quote_arg(wchar_t *command, size_t *used, const wchar_t *arg) {
     return cdx_put(command, used, L'"', 1);
 }
 
-static wchar_t *cdx_build_command(const cdx_exec_request *request) {
+wchar_t *cdx_win32_build_command(const cdx_exec_request *request) {
     wchar_t *command = (wchar_t *)calloc(CDX_COMMAND_CAP, sizeof(wchar_t));
     size_t used = 0, index;
     if (!command) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }

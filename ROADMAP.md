@@ -1,5 +1,9 @@
 # Cordonix Roadmap
 
+## v0.7.0 native Windows installation and startup
+
+The Windows installation, stable MCP startup, and two-phase updates run through native Cordonix and Windows system curl and tar. Fresh connections use the stable executable documented in the installer receipt. The native installer has a separate acceptance gate. Repository authoring scripts, historical compatibility checks, and project-specific scripts are follow-on migration work.
+
 ## v0.6.3 execution summaries and local adoption (2026-12-01)
 
 The released runtime identifies GitHub CLI reads and writes, local Git operations and HTTP requests from argv. `execute_program` puts the summary at the top of its MCP result and accepts a short caller-supplied purpose for opaque calls. A fresh local Codex App Server session verified adoption through the installed launcher. Collapsed Codex Desktop rows require host rendering support.

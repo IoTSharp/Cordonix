@@ -1,5 +1,9 @@
 # Handoff
 
+## v0.7.0 native Windows installation
+
+The standard Windows path starts from the verified release ZIP and registers `cdx-launch.exe --launch --mcp`. The install/update contract, copyable prompt and structured workflow mapping are in [installation](docs/install-update.md), [prompt](examples/cordonix-install-update-prompt.md), and [migration](docs/shell-free-workflows.md). The Windows loopback acceptance calls native binaries with a System32-only child PATH and checks read-only discovery, mirror fallback, SHA-256 rejection, installation, the two update phases, MCP stdout and opt-out. Existing Windows packaging and compatibility gates remain part of release CI.
+
 ## v0.6.3 release and local adoption (2026-12-01, Asia/Shanghai)
 
 Published `v0.6.3` from `e68e587e5de09199a8f43d64c25e3b6709bb09ad`. The main and tag CI runs passed. The tagged release completed the Windows and Linux package gates, GitHub publication and Gitee source mirroring. The Gitee asset job failed after publishing nine assets. The publisher added the Windows ZIP, checksum and Sigstore bundle from the original GitHub release. The archive passed SHA-256 and GitHub attestation verification against the tag and source commit. Public readback confirmed matching sets of 12 assets. [Tagged workflow](https://github.com/IoTSharp/Cordonix/actions/runs/46561148514) · [GitHub Release](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.3) · [Gitee Release](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.3)

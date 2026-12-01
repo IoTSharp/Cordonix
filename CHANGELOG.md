@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
+- Added a native Windows installer and stable launch entry with GitHub/Gitee fallback, exact release checksum and runtime identity checks, and bounded two-phase automatic updates.
+- Updated Codex registration examples, installation prompts and Windows workflow guidance. Added a hosted gate that exercises native installation, fallback, digest rejection, and a pending upgrade followed by a real MCP handshake.
+
 ## 0.6.3 - 2026-12-01
 
 - Added GitHub CLI and HTTP request labels to `execute_program`, plus an optional caller `purpose`. MCP execution results show `call_summary` before status and process output, including when the client supplies no progress token.

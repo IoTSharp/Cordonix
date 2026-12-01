@@ -1,6 +1,6 @@
 # Cordonix 安装与自动更新
 
-把[安装提示词](../examples/cordonix-install-update-prompt.md)复制给 AI，或让 AI 读取这个链接，就可以安装 Cordonix (cdx)。当前源码默认在每天首次启动时开启独立后台实例：第一次只检查并下载校验后的新版本，下载包保留在安装根目录；下一次调用先安装替换，再启动当前版本并通知调用方。显式关闭后的选择会保留。安装器能从零启动，不要求事先安装 cdx。运行时仍是纯 C；Windows 安装器及启动器需要 PowerShell 7，Linux 安装器和更新辅助逻辑使用既有 Python 3.9+ 标准库及 GNU timeout。Linux 缺少更新解释器时仍继续启动原生程序。
+把[安装提示词](../examples/cordonix-install-update-prompt.md)复制给 AI，或让 AI 读取这个链接。Windows x64 从 v0.7.0 起用正式包中的原生 `cdx.exe` 安装，稳定入口为 `cdx-launch.exe`。Windows 安装、启动、每日检查和待安装更新使用 Cordonix 和系统自带的 `curl.exe`/`tar.exe`。Linux x64 使用 `install.sh`、Python 3.9+ 标准库及 GNU timeout。两端默认在每天首次启动时检查并下载验证后的更新，在下一次稳定入口调用时应用。显式关闭自动更新的设置会保留。
 
 ## 下载入口
 
@@ -25,36 +25,33 @@ Linux 发布包由 Ubuntu 24.04 构建，动态链接 glibc；其他发行版需
 
 ## Windows
 
-使用 PowerShell 7 执行已保存的脚本：
+1. 在 Release 选择 v0.7.0 或更高的稳定版本。下载同一发布源的 `cordonix-<version>-win-x64.zip` 和同名 `.sha256`。核对校验文件里的完整文件名，用本地 SHA-256 工具核对原始 ZIP。需要验证构建来源时读取同名 Sigstore bundle。校验通过后解压到独占临时目录。
+2. 以绝对路径运行解压后的 `cdx.exe`，把参数作为独立 argv 传入。首次安装可用现有终端或执行器，已有 Cordonix 就用 `execute_program`。首次启动的原生安装器查询同一发布系列，验证所选包与运行时身份并建立用户目录安装。
 
-```powershell
-& 'C:\Program Files\PowerShell\7\pwsh.exe' -NoLogo -NoProfile -File 'C:\absolute\install.ps1'
+```text
+cdx.exe --install
+cdx.exe --install --install-root D:\Tools\Cordonix --source gitee
+cdx.exe --install --source auto --proxy http://127.0.0.1:7890
 ```
 
-默认安装根目录为 `%LOCALAPPDATA%\Cordonix`，版本位于 `versions\<version>`；`current.json` 记录当前版本，稳定启动器是 `launch.ps1`。有需要可传入 `-InstallRoot 'D:\Tools\Cordonix'`、`-Source gitee` 或 `-Proxy 'http://127.0.0.1:7890'`。默认 `-Source auto` 会在 GitHub 不通时转向 Gitee；自动任务也保留选定的 source 和显式代理。
-
-首次安装成功后，将以下区块合并到 ~/.codex/config.toml，把 USER 替换成真实用户目录；保留已有服务器和其他配置：
+默认安装根目录为 `%LOCALAPPDATA%\Cordonix`，`versions\<version>` 保存版本文件，`current.json` 指定当前版本。系统版本须提供 Windows 自带的 curl 和 tar。安装回执的 `launcher` 是原生稳定入口的绝对路径。将它填入已有的 Cordonix 表，保留其他 MCP 注册和用户设置。60 秒启动预算为已有待安装包时的校验和应用留出时间。
 
 ```toml
 [mcp_servers.cordonix]
-command = 'C:\Program Files\PowerShell\7\pwsh.exe'
-args = ['-NoLogo', '-NoProfile', '-File', 'C:\Users\USER\AppData\Local\Cordonix\launch.ps1', '--mcp']
-startup_timeout_sec = 15
+command = 'C:\Users\USER\AppData\Local\Cordonix\cdx-launch.exe'
+args = ['--launch', '--mcp']
+startup_timeout_sec = 60
 tool_timeout_sec = 300
 ```
 
-若该表已存在，编辑原表，不要再追加同名表。自定义安装根目录时替换启动器路径，并核对 PowerShell 7 的实际绝对路径。启动器在每次启动时读取 `current.json` 的 `version`，选择 `versions/<version>/cdx.exe`，因此配置应指向稳定启动器。安装器回执中的 `config_updated=false` 表示它不会自动修改 Codex 配置。
-
-自动更新默认由稳定启动器触发，不需要计划任务。`-EnableAutoUpdate` 可重新启用曾关闭的更新，并按兼容行为额外注册每日及登录后的当前用户任务，单次最多 3 分钟。任务名带安装目录哈希；注册与执行是不同证据，不能用注册成功推断任务已经运行。注册失败时回执另报 `schedule_registration=FAIL` 和 `schedule_error`，每日启动检查仍可使用。脚本不调用 Windows PowerShell 5.1，也不修改系统 PATH。
-
-```powershell
-# 只查询版本；手动更新；停止自动检查（保留安装文件）。
-.\install.ps1 -CheckOnly
-.\install.ps1
-.\install.ps1 -DisableAutoUpdate
+```text
+cdx.exe --install --check-only
+cdx.exe --install --disable-auto-update
+cdx.exe --install --enable-auto-update
+cdx.exe --checkupgrade --install-root C:\absolute\Cordonix
 ```
 
-`-TaskDefinitionOnly` 只输出任务 XML，不注册任务，可用于审查计划任务定义。`-ScheduleDryRun` 执行安装但跳过任务注册，适用于隔离测试。任务实际注册是否成功，与二进制安装是否成功分别报告。
+`--check-only` 只查询线上版本。`--install` 手动安装或升级，复用已经下载的待安装包。`--checkupgrade` 只检查和准备待安装包。原生入口按本地日历调度，已有 Windows 计划任务属于历史安装。旧版曾显式注册过任务时，先按照旧版明确的入口及归属停用该任务，再迁移配置。若原本启用了自动更新，用原生入口显式恢复。历史脚本供旧版及其兼容性测试使用。[旧 PowerShell 安装入口](../install/install.ps1)
 
 ## Linux
 
@@ -86,21 +83,11 @@ sh /absolute/install.sh --disable-auto-update
 
 ## 自动触发、诊断和旧安装迁移
 
-两个平台都在安装根目录保存 `update-settings.json`（是否启用、下载源及网络设置）和 `last-update-check.json`（最近尝试的时间、阶段、结果、版本、来源或错误）。待安装包位于 `.update-pending/`，由 `pending-update.json` 以 `downloading` 或 `ready` 标记；普通重装保留显式关闭的选择，enable 参数恢复自动更新。`CheckOnly`/`--check` 不改变设置和任务。自动任务从设置读取来源，不会继续使用过时的命令行来源。
+稳定启动器每天首次启动时开启独立后台实例，主程序继续启动。后台实例只准备已验证的包，下一次稳定入口启动时重新校验并切换版本。状态写到安装根目录，安装成功后的版本变化通过 stderr 提示，MCP stdout 供协议使用。
 
-稳定启动器根据本地日历日期，在每天首次启动时开启一个独立后台实例，主程序继续启动。这个实例只检查发布元数据并下载校验文件和压缩包，不切换当前版本；完整下载写入 `.update-pending/` 后等待下一次调用。当下一次稳定入口启动时，它先检查 `pending-update.json`，校验成功才安装替换、删除旧版本目录并写入通知，随后启动新版本。当日已有检查或后台启动记录时，后续启动跳过新的网络检查；次日首次启动重新检查。启动声明使用短期排他锁，避免并发启动重复开启实例。Windows 隐藏后台控制台，Linux 记录后台输出；检查结果不会混入 MCP 标准输出。
-
-新版本的原生命令是 `cdx --checkupgrade`，可用 `cdx --checkupgrade --install-root <绝对目录>` 指定安装根目录。它读取安装器生成的 `update-request.json`，复用 C 进程核心，以独立的 program、args、cwd、timeout 字段运行既有更新器；Windows 使用 PowerShell 7 保存脚本，Linux 使用从 `install.sh` 原样生成的 Python 安装器主体，不通过 shell 命令字符串执行。命令的非零退出码保留执行失败，进程核心负责子进程超时、取消及清理。`tool_info.update_command` 公布该能力。
-
-后台实例拥有完整下载预算：Windows 更新器 150 秒，进程核心 170 秒；Linux 更新器 170 秒，进程核心 180 秒。GitHub 优先，首源只使用剩余请求预算的一半，为 Gitee 留出时间。网络或下载失败后主程序继续使用已安装版本，错误保留在回执中；下次启动仍会先检查是否存在完整的待安装包。显式请求的备用定时任务独立于每日启动节流，并继续执行完整的检查、下载和安装流程。
-
-已发布的 0.3.1 尚不包含原生 `--checkupgrade`，因此新启动器根据安装时实际读取的能力字段，使用独立的既有更新脚本作为过渡；安装到带有该字段的后续版本后会自动采用原生命令，不根据猜测的版本号选择能力。
-
-后台更新和备用定时任务共用安装目录的排他锁；已有更新正在执行时跳过重复写入。`last-update-launch.json` 保存工作进程 PID、创建时间及命令；最近检查保存在 `last-update-check.json`。安装成功还会写入 `last-update-notice.json`，稳定入口把“旧版本 → 新版本”的消息写到 stderr，供当前智能体发现并重连。超时或取消后不自动重放写入。回执若停留在 `checking`，表示该次尝试未完成，不能当作下载或安装成功。
-
-更新器还会从已经校验并验证的版本包中采用更高 `Cordonix updater generation` 的安装脚本，后续版本可以更新更新逻辑本身。没有该标记或代数更低的旧包不会覆盖当前更新器。
-
-已经部署的旧安装器不会凭空获得新的触发逻辑。部署本次改动时，需由维护方统一运行一次新的安装脚本，刷新稳定启动器、保存设置并核对每日后台入口；备用任务可按需开启。这属于旧安装迁移。Linux 同时把 MCP 配置入口从 `current/cdx` 迁移到 `launch.sh`。此后的版本更新由后台实例触发。直接解压 ZIP/tar.gz 并运行二进制的便携安装不提供这些自动触发器，需采用安装器入口。
+- Windows 原生安装记录 `update-settings.json`、`last-update-check.json` 与 `pending-update.json`。Windows 待安装包为 `.native-update.zip`。`last-update-check.json` 的 `checking` 表示后台尝试已开始。退出失败和待安装状态由 `status` 区分。更新时遇到仍加载的旧二进制，稳定入口会在后续启动时尝试回收。
+- Linux 使用 `.update-pending/`、`last-update-launch.json` 和安装器生成的 `update-request.json`。Linux 的 `--checkupgrade` 仍启动已安装的 Python 更新器。Linux 可按需使用已有的 systemd 备用调度。
+- 已有 Windows `launch.ps1` 注册的用户先按 Windows 步骤运行一次已验证的新版本 `cdx.exe --install`，再改用回执里的稳定入口。已有 Linux `current/cdx` 注册的用户改用 `launch.sh`。最后通过新客户端连接做回读。
 
 ## 同类工具的更新方式
 
@@ -117,9 +104,9 @@ Cordonix 复用现有安装器、版本目录和校验流程，默认每日首�
 
 ## 校验、切换和回滚
 
-每个源最多一次元数据请求、一次校验文件和一次压缩包下载，单个请求最多 20 秒。元数据最多 1 MiB，压缩包最多 256 MiB。文件名与 SHA-256 必须匹配，再检查归档路径和大小，随后运行实际 cdx --version 和 tool_info，确认 tag、平台和 runtime=C11。失败时保留旧入口；Windows 的 SHA 校验失败会立即停止，Linux 会记录失败原因并在 auto 模式尝试另一个来源。
+每个源最多一次元数据请求、一次校验文件和一次压缩包下载。Windows 原生入口的单次 curl 请求最多 24 秒，元数据最多 1 MiB，压缩包最多 256 MiB。文件名与 SHA-256 必须匹配，再检查归档路径和大小，随后运行实际 cdx --version 和 tool_info，确认 tag、平台和 runtime=C11。验证失败时继续使用原入口。Windows 的 SHA 校验失败会停止，Linux 会记录失败原因并在 auto 模式尝试另一个来源。
 
-只有所有验证通过才切换当前版本。相同版本返回 up_to_date，远端更旧返回 older_release，不会降级。切换成功后删除已替换的旧版本目录；如果 Windows 上仍有旧 MCP 进程持有文件，回执把 `old_version_deleted` 标为 false 并保留清理错误，待旧进程释放后再处理。需要回滚时，应在删除前保留已验证的包或重新安装目标版本；回滚期间应先停用自动检查，避免下一次检查再次升级。
+只有所有验证通过才切换当前版本。相同版本返回 up_to_date，远端更旧返回 older_release。切换成功后尝试删除已替换的旧版本目录。Windows 原生入口通过 `.native-retired.json` 记录等待回收的目录。需要回滚时，应在删除前保留已验证的包或用单独安装根验证目标版本。回滚期间先停用自动检查。
 
 正在运行的 MCP 会话继续使用原来的进程；新版本在下次启动 MCP 时生效。升级不会强行终止其他会话。新建聊天可能复用现有连接，不能仅凭“新聊天”断言已加载更新；按下节验证实际连接的版本和工具。
 
