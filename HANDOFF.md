@@ -1,10 +1,18 @@
 # Handoff
 
+## v0.6.3 release and local adoption (2026-12-01, Asia/Shanghai)
+
+Published `v0.6.3` from `e68e587e5de09199a8f43d64c25e3b6709bb09ad`. The main and tag CI runs passed. The tagged release completed the Windows and Linux package gates, GitHub publication and Gitee source mirroring. The Gitee asset job failed after publishing nine assets. The publisher added the Windows ZIP, checksum and Sigstore bundle from the original GitHub release. The archive passed SHA-256 and GitHub attestation verification against the tag and source commit. Public readback confirmed matching sets of 12 assets. [Tagged workflow](https://github.com/IoTSharp/Cordonix/actions/runs/46561148514) · [GitHub Release](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.3) · [Gitee Release](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.3)
+
+The Windows installer fell back to Gitee after the GitHub API rate-limited the anonymous request. The installed pointer selects `0.6.3`, with Windows ZIP SHA-256 `41ba3be9fe457b68d91510c3ce06cefa0d62931688d8d621248ee63f7b07270e` and automatic updates enabled. The installer reported access denied while removing the previous `0.6.2` executable, which remains available to existing processes.
+
+A fresh local Codex App Server session used the configured stable launcher. It read `0.6.3`, the tagged revision and `build_dirty=false`, then ran `hostname.exe` and received `call_summary` first in the result JSON with exit code 0. Collapsed Codex Desktop row rendering remains unverified.
+
 ## Execution summaries (2026-12-01, Asia/Shanghai)
 
 The linked HealthChecks chat used `execute_program` for both GitHub API calls and public Issue or PR comments. The shared C11 formatter now shows `gh`, the requested action and a repository or item number when it can derive one. `execute_program` accepts an optional `purpose` and puts `call_summary` first in MCP result JSON. The same summary remains available through result metadata and opt-in progress. GitHub tests use formatter inputs or invalid execution arguments to exercise the presentation without a live write.
 
-Windows `eng/test.cmd` passed with MSVC C11, including 201 MCP stdio checks. An independent fresh stdio connection to `build/bin/cdx.exe` confirmed `purpose` discovery and the first `call_summary` field on a validation failure without a progress token. Codex Desktop rendering and adoption of the development build by the installed launcher are pending.
+Windows `eng/test.cmd` passed with MSVC C11, including 201 MCP stdio checks. An independent fresh stdio connection to `build/bin/cdx.exe` confirmed `purpose` discovery and the first `call_summary` field on a validation failure without a progress token.
 
 ## v0.6.2 release and local adoption (2026-11-20, Asia/Shanghai)
 

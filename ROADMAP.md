@@ -1,8 +1,8 @@
 # Cordonix Roadmap
 
-## Execution summaries (2026-12-01)
+## v0.6.3 execution summaries and local adoption (2026-12-01)
 
-The development runtime identifies GitHub CLI reads and writes, local Git operations and HTTP requests from argv. `execute_program` displays the summary at the top of its MCP result and accepts a short caller-supplied purpose for opaque calls. Collapsed Codex rows require host rendering support. Adoption is verified against a fresh client connection to an installed build.
+The released runtime identifies GitHub CLI reads and writes, local Git operations and HTTP requests from argv. `execute_program` puts the summary at the top of its MCP result and accepts a short caller-supplied purpose for opaque calls. A fresh local Codex App Server session verified adoption through the installed launcher. Collapsed Codex Desktop rows require host rendering support.
 
 ## v0.6.2 release and local adoption (2026-11-20)
 

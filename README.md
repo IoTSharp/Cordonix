@@ -2,7 +2,7 @@
 
 The released 0.6.2 tree includes deterministic [project facts, failure-loop reminders and diagnostic views](HANDOFF.md#cdx-14def-local-implementation-batch-2026-11-15-asia-shanghai), native `current_time`, named `read_files` sections and SSH/SCP compatibility launchers. It advertises 39 tools (31 in `local-code`).
 
-Version 0.6.2 is published from clean source `00317be` with Windows and Linux package gates passing. The stable local installation is also on 0.6.2 and its MCP configuration uses the stable launcher.
+Version 0.6.3 adds visible `execute_program` summaries and caller-supplied purpose. Windows and Linux release checks passed from clean source `e68e587`. A fresh Codex App Server session on this computer returned an execution summary through the configured stable launcher.
 
 Version 0.6.0 delivers [ordered single-document edit batches](docs/single-document-edit-batches.md),
 explicit MCP tool profiles, compact execution results with original-output readback,
@@ -11,7 +11,7 @@ edits using one initial SHA, with whole-batch memory rollback and a bounded diff
 Existing single-edit calls remain supported; disk writes still require an explicit commit.
 Current build/release/install evidence is recorded in [HANDOFF.md](HANDOFF.md).
 
-Verified release: [GitHub v0.6.2](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.2) / [Gitee v0.6.2](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.2), from clean source `00317be`. Windows/Linux source/tag CI and GitHub publication passed, all 12 GitHub assets match the release contract, and Gitee's 12 formal assets were repaired and publicly read back after the tagged workflow left a partial release. This computer's stable launcher now starts 0.6.2 and exposes the named batch-read schema. Receipts and boundaries are in [HANDOFF.md](HANDOFF.md).
+Release inventories match across both mirrors. The publisher repaired the three missing Windows assets on Gitee. [GitHub v0.6.3](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.3) · [Gitee v0.6.3](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.3) · [Release and installation record](HANDOFF.md)
 
 Version 0.5.0 queues overlapping MCP tool calls in a bounded FIFO, including directory listings and batch reads. See [request scheduling](docs/mcp-request-scheduling.md) for cancellation, queue limits and installed-client adoption. Existing 0.4.1 connections require sequential calls until they load the updated runtime.
 
