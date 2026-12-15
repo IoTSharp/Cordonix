@@ -1,5 +1,65 @@
 # Handoff
 
+## Native execution reliability (2026-12-15, Asia/Shanghai)
+
+Local development based on `6d1a030`. See [eight supported templates](docs/mcp-tool-guide.md#command-templates)
+and the [C11 workflow](docs/first-call-reliability.zh-CN.md#八个命令模板).
+The project implements execution features, examples and new acceptance logic
+in C11. Existing platform and CI runners remain in place. No managed SDK
+is required to build or run these additions.
+
+- Both native gates passed 260/260 MCP stdio and 87/87 presentation checks.
+  `eng/test.cmd` and `eng/test-linux.sh` supply an absolute Git path to the
+  native first-attempt corpus. Both recorded 4/4 tasks with zero retries and
+  cleaned the temporary repository. Ubuntu lacked native rg. Git adapter
+  coverage there was 17/17. Physical serial hardware remains separate.
+- Windows initialization hit the command-line length limit with the full inherited
+  PATH. A shorter process-local PATH worked. A hidden screenshot test run failed
+  two checks. The standalone suite and the complete gate passed using normal
+  test-window visibility with no extra console.
+- Strict output decoding now requires one encoding per stream. UTF-8 is the
+  default, while CP936 and its `gbk` alias are explicit choices. The removed
+  `utf-8-cp936-lines` mode is rejected. Check `process_status`, `failure_kind`
+  and stream reports before considering another operation. Diagnostic readback
+  validates the complete selected stream before raw-byte paging.
+- Ordered `execute_program` batches validate all steps before launching the
+  first child, run up to eight steps under a shared deadline, stop after the
+  first failure and retain `not_run` entries for skipped steps. Windows MCP
+  stdio covers 276/276 checks and presentation covers 90/90.
+- `--summarize-receipts` read two previous projection receipts with 28 checks,
+  88 calls, zero retries and two escaped NULs. Their first-attempt metric is
+  unknown. Current GitHub, Docker and external project template fixtures check
+  literal argv only. Hosted CI, packaging, installation and desktop rendering
+  remain unverified for this source.
+
+## First-call reliability and visible execution (2026-12-14, Asia/Shanghai)
+
+Local changes on main based on `6d1a030`. The connected runtime at inspection
+was 0.7.2, clean `beeca0c`. No installation or publication took place. Read the
+[usage study](docs/first-call-reliability.zh-CN.md), [one-shot CLI](docs/mcp-tool-guide.md#one-shot-execution)
+and [summary contract](docs/call-summaries.md) before continuing.
+
+- `--run` accepts the same object as MCP execution and supports stdin with
+  `-`. The CLI gets status and exit code directly from execution, so escaped
+  output or a NUL separator cannot invalidate the receipt by reparsing it.
+  Execution and read-batch errors identify the rejected request field where known.
+- Windows VS 2026 used the configured MSVC 14.52.37025. `eng/test.cmd` with an
+  explicit ripgrep path built the native binary and exited 0. The outer capture
+  reported `encoding_error` with process status `completed`. The preserved
+  59,666 bytes contained passing summaries for 219/219 real MCP checks,
+  82/82 presentation checks and 11/11 diagnostic checks. Physical serial tests
+  remain separate. The build wrapper recorded no active children after cleanup.
+- WSL Ubuntu `eng/build-linux.sh` passed with GCC. The existing
+  `tests/protocol/execution_projection.py` passed 14 groups and 44 calls on
+  **each** platform, with no retries and cleanup complete. Final local receipts
+  are under `build/verify-01a273f2-done/` and `build/verify-01a273f2-linux/`.
+  For the same first diagnostic record, the last runs measured 226 bytes for
+  the capture request and 3,865 bytes inline. These are request frames only.
+- Agent guidance requests a
+  visible program, purpose and outcome for each call. A prior user observation
+  showed a static collapsed title. Current Desktop adoption, overall first-call
+  success and model costs are unmeasured. Full Linux CI and release checks remain open.
+
 ## v0.7.2 legacy endpoint compatibility
 
 Legacy Windows settings can use GitHub's `releases/latest` endpoint. The native installer and daily updater now accept that single-object response as well as a release array. The Windows acceptance fixture covers both response formats.

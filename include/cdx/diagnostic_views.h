@@ -41,6 +41,7 @@ typedef struct cdx_diagnostic_result {
     size_t count;
     size_t unparsed_lines;
     size_t source_bytes;
+    size_t next_offset;
     const char *raw_log;
     int raw_log_available;
     int truncated;

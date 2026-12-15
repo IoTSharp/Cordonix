@@ -287,7 +287,7 @@ static int run_mcp(cdx_tool_profile profile) {
             /* Notifications never receive JSON-RPC responses. */
         } else if (string_node(&json, method, "initialize")) {
             cdx_json_output_init(&output); response_start(&output, &json, id);
-            cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed argv. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
+            cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed tools and literal argv. Include purpose with execute_program. After every program call, tell the user the program, purpose and observed outcome in a short sentence. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
             send_output(&output); cdx_json_output_free(&output); initialized = 1;
         } else if (string_node(&json, method, "ping")) {
             cdx_json_output_init(&output); response_start(&output, &json, id); cdx_json_raw(&output, ",\"result\":{}}"); send_output(&output); cdx_json_output_free(&output);
@@ -334,6 +334,9 @@ static int run_mcp(cdx_tool_profile profile) {
     CloseHandle(reader.available); CloseHandle(reader.consumed); CloseHandle(reader.stop);
     return reader.oversized ? 2 : 0;
 }
+#include "run_file.h"
+#include "receipts.h"
+
 static int run_request(const wchar_t *path, int upgrade) {
     FILE *file = NULL;
     char *data;
@@ -420,10 +423,17 @@ int wmain(int argc, wchar_t **argv) {
     else if ((argc == 2 || argc == 3) && !wcscmp(argv[1], L"--phone-ui-tray")) { FreeConsole(); result = cdx_phone_ui_tray(argc == 3 ? argv[2] : L""); }
     else if (argc == 2 && !wcscmp(argv[1], L"--phone-ui-smoke")) result = cdx_phone_ui(L"", 1);
     else if (argc == 3 && !wcscmp(argv[1], L"--request")) result = run_request(argv[2], 0);
+    else if (argc >= 2 && !wcscmp(argv[1], L"--summarize-receipts")) result = summarize_receipts(argc - 2, argv + 2);
+    else if (argc == 3 && !wcscmp(argv[1], L"--run")) {
+        FILE *file = NULL;
+        if (!wcscmp(argv[2], L"-")) file = stdin;
+        else (void)_wfopen_s(&file, argv[2], L"rb");
+        result = run_program_file(file, NULL);
+    }
     else if (argc == 2 && !wcscmp(argv[1], L"--checkupgrade")) result = check_upgrade(NULL);
     else if (argc == 4 && !wcscmp(argv[1], L"--checkupgrade") && !wcscmp(argv[2], L"--install-root")) result = check_upgrade(argv[3]);
-    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
+    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
     else if (argc == 2 && !wcscmp(argv[1], L"--version")) { (void)puts(CDX_VERSION_TEXT); result = 0; }
-    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
+    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
     DeleteCriticalSection(&output_lock); return result;
 }

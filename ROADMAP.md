@@ -1,5 +1,26 @@
 # Cordonix Roadmap
 
+## First-call reliability and visible execution (2026-12-15)
+
+This section sets the current order of work. Earlier sections retain their original
+release evidence. Version 0.7.3 is the release target for this batch. See the
+[usage study, comparisons and acceptance criteria](docs/first-call-reliability.zh-CN.md).
+
+| Priority | Work | Status and next acceptance |
+|---|---|---|
+| P0 · CDX-15A | Pass typed data once | [Eight templates](docs/mcp-tool-guide.md#command-templates), literal argv, and the native MCP first-attempt corpus passed on Windows and Ubuntu. Git tasks 4/4 per platform. Measure agent selection separately. |
+| P0 · CDX-15B | Show the program, purpose and outcome after each command | CLI stderr and real MCP protocol tests pass. The agent receives a reporting instruction. A previous Desktop observation failed to show a dynamic title. Verify actual visible chat messages and collapsed rows independently on a fresh client. |
+| P1 · CDX-15C | Replace repeated inline PowerShell workflows | Native C11 receipt aggregation and Git file selection are available. Keep the core and new acceptance cases in C11. Measure real workflow outcomes and use existing remote transport rules. |
+| P1 · CDX-15D | Recover diagnostics from one execution | Windows local PASS for `diagnostic_view` on a named capture stream with byte offsets, SHA-256 and bounded pages. Measure recovery calls and re-execution on real builds. |
+| P0 · CDX-16A | Keep process outcome separate from output decoding | Native C11 stream status, failure classification and strict single-encoding UTF-8/CP936 decoding pass local gates. Mixed decoding is rejected. Track cold-client adoption and real retry counts next. |
+| P1 · CDX-17A | Ordered native program batches | Implemented in C11. Up to eight independently typed steps are pre-validated, run in order under a shared deadline, and retain per-step results with `not_run` entries after the first failure. |
+| P1 · CDX-16B | Summarize execution receipts locally | Native CLI aggregation avoids replay and preserves unknown first-attempt data. Verify packaging and adoption independently. |
+| P2 | Search continuation, precise edit hints and symbol navigation | Require observed truncation, edit rejection or navigation cost before expanding the contract. Preserve hash and count checks. New backends require separate evaluation. |
+
+Shared release gates remain open for this batch. Verify Linux with native ripgrep, packaging, a new
+installed connection, actual user-visible summaries and the cost of completed
+tasks separately. Raw byte measurements do not establish token or billing savings.
+
 ## v0.7.1 native Windows installation and startup
 
 The Windows installation, stable MCP startup, and two-phase updates run through native Cordonix and Windows system curl and tar. Fresh connections use the stable executable documented in the installer receipt. The native installer has a separate acceptance gate. Repository authoring scripts, historical compatibility checks, and project-specific scripts are follow-on migration work.

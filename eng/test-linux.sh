@@ -6,6 +6,8 @@ cd "$root"
 timeout --kill-after=3s 120s sh "$root/eng/build-linux.sh"
 timeout --kill-after=3s 120s sh "$root/eng/test-capability-gaps-linux.sh"
 tests="$root/build/linux/tests"
+CDX_GIT=$(command -v git)
+export CDX_GIT
 mkdir -p "$tests"
 cc=${CC:-gcc}
 version=${CDX_VERSION:-0.1.0-dev}

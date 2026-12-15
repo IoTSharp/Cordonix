@@ -81,6 +81,154 @@ bytes, hashes and fixture outcomes. Tiny output can grow under summary because
 log/hash metadata costs bytes. Tokenizer/provider usage and real agent task
 success require independent measurements.
 
+## Command templates
+
+Use a template when the connected `execute_program` schema advertises it.
+The same object works with `cdx --run`. Supply the absolute executable
+and working directory, a short `purpose`, and exactly one of `template`
+or `args`. For templates, omit `args` entirely, including an empty array.
+The executable basename must match the selected tool. This checks a name,
+without discovering, installing or authenticating the program.
+
+```json
+{
+  "program": "C:/Program Files/Git/cmd/git.exe",
+  "cwd": "D:/repo",
+  "purpose": "检查已暂存的指定文件",
+  "template": {"kind": "git_diff", "staged": true, "stat": true, "files": ["src/中文, A[1].cs"]}
+}
+```
+
+| Kind | Program | Required template fields beyond kind | Optional fields |
+|---|---|---|---|
+| `git_diff` | git | None | `files`, `staged` and `stat` (both false by default) |
+| `git_log` | git | None | `files`, `limit` from 1 to 100, default 10 one-line commits |
+| `dotnet_build` | dotnet | Absolute `project` path | `configuration`, `no_restore` (default false) |
+| `dotnet_test` | dotnet | Absolute `project` path | `configuration`, `no_restore` (default false) |
+| `docker_ps` | docker | None | `all` (default false) |
+| `docker_logs` | docker | `container` name or ID | `tail` from 1 to 1000, default 100 lines |
+| `gh_pr_view` | gh | `repo` as owner/name and positive integer `number` | None |
+| `gh_issue_view` | gh | `repo` as owner/name and positive integer `number` | None |
+
+Git receives `--literal-pathspecs` and a `--` separator before the file list.
+Omit `files` for all files or give 1–32 paths. The template rejects empty,
+multiline and code-shaped paths. Installations with other executable names
+and commands with other options can use literal `args`. Pass timeout, output
+limits, environment, stdin and capture settings at the top level as usual.
+
+An unknown kind, incompatible field, program name mismatch or invalid range
+returns `validation_error` with `started:false`. The normal process and
+cleanup contract applies once launched. Project files, SDK support, service
+connections and permissions are checked by the external program. Builds can
+restore dependencies and write artifacts. Templates do not retry failures.
+
+## One-shot execution
+
+Send one object directly to MCP `execute_program`. For a CLI caller, use a JSON
+serializer to write the same UTF-8 object to `cdx --run arguments.json` or
+pipe it to `cdx --run -` and close stdin. The input limit is 1 MiB. The
+child receives only the object's `stdin` field. The older `--request` form
+continues to take an envelope with `operation` and `arguments`.
+
+```json
+{
+  "program": "C:/Program Files/Git/cmd/git.exe",
+  "cwd": "D:/repo",
+  "args": ["diff", "--stat", "--", "src/one file,a.cs"],
+  "purpose": "检查指定文件的改动规模"
+}
+```
+
+Use the actual program and checkout paths. Each array item is one argument.
+Keep commas, quotes, spaces, empty arguments and newlines in the value.
+Do not surround an argument with extra shell quotes. External tools are
+chosen by absolute path. Cordonix implements execution and receipt handling
+in native C11.
+
+`--run` returns operation JSON on stdout and a summary with the observed
+status on stderr. Its exit code is 0 for completed, 2 for invalid input or
+an inaccessible request file, and 1 for other execution outcomes. Inspect
+the child exit code and cleanup in the JSON. Supply a short `purpose` on
+every call. Keep secrets out of that field. After each execution, tell
+the user the program, purpose and outcome in the conversation.
+
+An invalid argument such as a number in `args[1]` gives `validation_error`,
+`started:false` and a field-specific message. Native validation can report
+platform errors without a field name. `read_files` reports a bad item such
+as `files[1].line_count` before loading any file. Both indices are zero-based.
+Do not retry a timed-out mutation on the strength of a missing exit code.
+
+For related independent commands, send `steps` instead of `program`, `cwd`
+and `args` at the top level. Supply one to eight complete program objects.
+Every step is validated before the first child starts. Steps run in order under
+the shared top-level deadline, stop after the first failure or cancellation,
+and return each completed result plus explicit `not_run` entries. The sum of
+step `output_limit_bytes` values, including defaults, is capped at 262144
+bytes. A step may use a command template, a literal argument array, a purpose,
+capture logging and one strict output encoding just like a one-shot call.
+
+## Output encoding and process failures
+
+Default decoding is strict UTF-8. Choose `cp936` or `gbk` when the complete
+stream is known to use CP936. A stream has one encoding for its entire byte
+sequence. UTF-8 and CP936 mixed decoding, line fallback and encoding guessing
+are rejected. Stream hashes and capture offsets always refer to raw bytes.
+On failure, full mode retains the original Base64 stream. Summary mode keeps
+the binary capture and tails.
+
+Both projections return `stdout_decode` and `stderr_decode` with an explicit
+status. A decoding failure leaves the process status, exit code and raw bytes
+available for inspection. Do not replay an operation to recover its output.
+
+`failure_kind` gives the primary execution problem. An unexpected child exit
+is `exit_code`. Process errors such as `timed_out`, `cancelled`, `spawn_error`
+and `output_limit` retain their names. Cleanup or output decoding alone
+can yield `cleanup` or `output_decoding`. A normal result uses JSON null.
+A rejected request uses `validation_error` with `started:false`. Inspect
+`process_status`, `exit_code`, both streams and cleanup even when the top-level
+status is `encoding_error`. Never replay an operation to recover its output.
+
+## Native receipt summary
+
+Run `cdx --summarize-receipts FILE...` with 1–16 absolute paths to execution
+projection acceptance receipts. Each document has a 1 MiB parsing budget,
+128 groups and 128 calls at most. A shared ten-second budget is checked
+around synchronous reads. Escaped NULs in captured data are represented
+as text in a private parse copy and counted. The command writes totals
+as JSON to stdout and a readable summary to stderr. Exit 0 means all
+receipts passed, 1 means a recorded failure, and 2 reports an input or
+read error. Prior receipts lack per-task attempts, so the first-attempt
+indicator stays unknown.
+
+## Read a captured diagnostic page
+
+Use the original execution's published capture path after checking
+`capture_log_status=ok` and `capture_log.written_to_disk=true`.
+
+```json
+{"capture_log_path":"D:/repo/build/test.capture","stream":"stderr","max_records":8}
+```
+
+`diagnostic_view` accepts either `raw_log` or the path and one stream
+(`stdout` or `stderr`). The selected source must be NUL-free and use one
+declared encoding, UTF-8, CP936 or `gbk`, up to 1 MiB by default. The reader
+validates the complete selected stream before decoding from the requested raw
+offset. Decoded text is also limited to 1 MiB. Offsets and SHA-256 refer to
+the original captured bytes.
+A malformed header returns `invalid_input`. Invalid stream encoding
+returns `encoding_error`. Other stream bytes are not decoded. A synchronous
+snapshot has the document reader's 8 MiB file limit and cancellation checks
+around the read. The original capture remains available.
+
+Each page contains 1..64 records at most. Pass a non-null `next_offset` as
+`start_offset` to continue at a line boundary. Both it and record
+`source_offset` count bytes from the start of the selected source. Add
+`stream_offset` to locate a record in the file. Compare `stream_sha256`
+with the original execution's matching stream digest on **every** page.
+Each call rereads disk. Stop on a mismatch. `source_bytes` covers the
+whole selected stream. Page status and unparsed counts describe this page.
+Retain the original process status and `output_truncated` separately.
+
 ## Select a tool by the requested result
 
 On installed 0.4.1, await Cordonix calls sequentially within one connection:
@@ -185,7 +333,7 @@ native dialog supplies it; `prompt_for_password:false` returns
 `credential_required` so the agent can ask the user. A supplied `password`
 is saved only after authentication succeeds and is never echoed by the tool.
 
-All 35 tool descriptions and every named property, including array objects
+All 39 tool descriptions and every named property, including array objects
 and SSH/SFTP endpoint definitions, are checked through the real MCP tool list.
 The test also checks that required names exist in their property definitions.
 Behavioral tests remain responsible for defaults, conflicts, encoding and

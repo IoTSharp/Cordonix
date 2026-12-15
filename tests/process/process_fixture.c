@@ -55,6 +55,20 @@ int wmain(int argc, wchar_t **argv) {
     } else if (wcscmp(argv[1], L"streams") == 0) {
         write_bytes(output, "stdout\r\n\n", 9);
         write_bytes(GetStdHandle(STD_ERROR_HANDLE), "stderr\n", 7);
+    } else if (wcscmp(argv[1], L"incompatible-lines") == 0) {
+        const unsigned char out[] = "\xe4\xb8\xad\r\n\xd6\xd0\xce\xc4\nok";
+        const unsigned char err[] = "\xe4\xb8\xad\n";
+        write_bytes(output, out, sizeof(out) - 1u);
+        write_bytes(GetStdHandle(STD_ERROR_HANDLE), err, sizeof(err) - 1u);
+    } else if (wcscmp(argv[1], L"cp936-lines") == 0) {
+        const unsigned char out[] = "\xc2\xa9\r\n\xd6\xd0\xce\xc4\nok";
+        const unsigned char err[] = "\xd6\xd0\xce\xc4\n";
+        write_bytes(output, out, sizeof(out) - 1u);
+        write_bytes(GetStdHandle(STD_ERROR_HANDLE), err, sizeof(err) - 1u);
+    } else if (wcscmp(argv[1], L"broken-lines") == 0) {
+        const unsigned char bytes[] = "ok\n\xff";
+        write_bytes(output, bytes, sizeof(bytes) - 1u);
+        return 23;
     } else if (wcscmp(argv[1], L"invalid-utf8") == 0) {
         const unsigned char bytes[] = {0x76, 0x61, 0x6c, 0x69, 0x64, 0xff, 0x0a};
         write_bytes(output, bytes, sizeof(bytes));

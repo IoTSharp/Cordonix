@@ -32,8 +32,16 @@ int main(void) {
           result.records[3].source_offset > result.records[2].source_offset,
           "raw log access and offsets are retained");
     check(cdx_diagnostic_parse(log, sizeof(log) - 1u, 2u, &result) &&
-          result.status == CDX_DIAGNOSTIC_OUTPUT_LIMIT && result.truncated && result.count == 2u,
+          result.status == CDX_DIAGNOSTIC_OUTPUT_LIMIT && result.truncated && result.count == 2u &&
+          result.next_offset == (size_t)(strstr(log, "tests/unit.c") - log),
           "record bound exposes output limit");
+    {
+        char line[258];
+        memset(line, 'x', 254u);
+        memcpy(line + 254u, "\xe4\xb8\xad", 4u);
+        check(cdx_diagnostic_parse(line, 257u, 1u, &result) && strlen(result.records[0].message) == 254u,
+              "a bounded diagnostic field ends before a split UTF-8 character");
+    }
     check(!cdx_diagnostic_parse("a\0b", 3u, 4u, &result) && result.status == CDX_DIAGNOSTIC_INVALID_INPUT,
           "embedded NUL is rejected");
     check(!cdx_diagnostic_parse(log, CDX_DIAGNOSTIC_MAX_INPUT_BYTES + 1u, 4u, &result) &&

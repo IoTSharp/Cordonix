@@ -5,7 +5,10 @@
 
 static void copy_field(char *destination, size_t capacity, const char *source, size_t length) {
     if (capacity == 0u) return;
-    if (length >= capacity) length = capacity - 1u;
+    if (length >= capacity) {
+        length = capacity - 1u;
+        while (length && ((unsigned char)source[length] & 0xc0u) == 0x80u) --length;
+    }
     if (length != 0u) memcpy(destination, source, length);
     destination[length] = 0;
 }
@@ -154,6 +157,8 @@ int cdx_diagnostic_parse(const char *raw_log, size_t raw_length,
             }
         } else {
             result->truncated = 1;
+            result->next_offset = start;
+            break;
         }
         if (offset < raw_length) ++offset;
     }

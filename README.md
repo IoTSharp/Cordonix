@@ -1,5 +1,16 @@
 # Cordonix
 
+The native C11 CLI now supports [receipt summaries and strict per-stream decoding](docs/mcp-tool-guide.md#output-encoding-and-process-failures).
+Choose one declared encoding for each execution and check the process result and each stream separately before considering any retry.
+
+**Current source** · Choose a [command template](docs/mcp-tool-guide.md#command-templates)
+or pass a literal argument array through MCP or
+[`cdx --run`](docs/mcp-tool-guide.md#one-shot-execution). The CLI prints
+the program, purpose and outcome to stderr. It keeps stdout as JSON.
+Inspect [saved diagnostics](docs/mcp-tool-guide.md#read-a-captured-diagnostic-page)
+without rerunning the child. See [current priorities](ROADMAP.md) and
+[validation status](HANDOFF.md). The 0.7.3 release contains these changes. Existing installed 0.7.2 clients continue using their current runtime until the new package is installed and the client reconnects.
+
 Windows installation, stable MCP startup and daily updates use the native
 `cdx.exe --install` and `cdx-launch.exe --launch --mcp` entry points in 0.7.1.
 See [installation and migration](docs/install-update.md) and
@@ -24,8 +35,8 @@ Version 0.5.0 adds `vnc_screenshot` for operations: remote IP, default port 5900
 and a new PNG path. Try no password first; when authentication is required,
 reuse the current user's saved credential or show a masked password dialog.
 Supplied passwords are saved only after successful authentication. See the
-[VNC screenshot contract](docs/native-vnc.md). The MCP surface has
-35 tools; this does not update an existing installed connection.
+[VNC screenshot contract](docs/native-vnc.md). Version 0.5.0 advertised
+35 tools.
 
 Version 0.3.0 adds `stat` and `find_program` to the existing data, discovery and file-operation tools, bringing the MCP surface to 34 tools. Start with the [tool selection and client discovery guide](docs/mcp-tool-guide.md), then the [batch scope and validation](docs/capability-gaps-20261106.zh-CN.md), [data query](docs/data-query.md), [file metadata](docs/file-stat.md), [program discovery](docs/program-discovery.md), [file discovery](docs/file-discovery.md) and [regular-file operations](docs/file-operations.md).
 
@@ -55,7 +66,7 @@ WinGet distribution is being submitted as `IoTSharp.Cordonix`. See [the WinGet g
 
 Verified release: [GitHub v0.4.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.4.1) / [Gitee v0.4.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.4.1), from clean source `d8a67cf`. It adds daily background update checks, complete MCP tool guidance and precise `create_file` argument diagnostics. All 12 asset pairs match across both hosts; original archives pass exact-tag signing verification and tampered copies fail. See the [release notes](docs/release-notes.md) and [acceptance receipts](HANDOFF.md). The following 0.3.1 record is the prior verified baseline.
 
-All 34 MCP tools and their 244 named input properties have usage descriptions. The [tool guide](docs/mcp-tool-guide.md) explains selection, defaults, conditional fields and memory/disk boundaries; the real MCP suite checks description coverage before release.
+All 39 MCP tools and their named input properties have usage descriptions. The [tool guide](docs/mcp-tool-guide.md) explains selection, defaults, conditional fields and memory/disk boundaries; the real MCP suite checks description coverage before release.
 
 Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releases/tag/v0.3.1) and [Gitee](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.3.1), from clean source `0c50aab`. All 12 uploaded assets match across both hosts; four original archives pass exact-tag OIDC verification and four tampered copies fail. Downloaded Windows/Linux binaries expose all 34 MCP tools and pass 165/166 real protocol checks respectively, plus the patch regressions. Current evidence is in [HANDOFF.md](HANDOFF.md); installed-client adoption remains separate, and v0.3.0/v0.2.0 assets are preserved. WinGet submissions remain subject to Microsoft's separate validation and review.
 
@@ -68,13 +79,12 @@ Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releas
 
 The current source implements explicit `full` (default) and `local-code` MCP tool profiles,
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
-context-efficiency harness. Windows/Linux native and real stdio checks pass locally. Start a
-0.6.0 binary with `cdx --mcp --tool-profile local-code` to advertise 27 local coding tools;
-omitting the profile advertises all 35. Profiles affect discovery, while direct-call validation
+context-efficiency harness. Start the
+current binary with `cdx --mcp --tool-profile local-code` to advertise 31 local coding tools.
+Omitting the profile advertises all 39. Profiles affect discovery, while direct-call validation
 remains available. See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
 [implementation and acceptance record](docs/context-efficiency-plan-2026-11-12.zh-CN.md) and
-[active roadmap](ROADMAP.md#active-context-efficiency-batch-2026-11-12). The 0.6.0
-release includes these contracts; an existing installed connection adopts them after reconnection.
+[active roadmap](ROADMAP.md). Check each connection's actual tool list after an upgrade.
 
 Cordonix, abbreviated **cdx**, gives agents a direct path to local programs and source files. Program arguments remain data. Text keeps its declared encoding. Repeated reads and edits can stay in memory until an explicit commit.
 

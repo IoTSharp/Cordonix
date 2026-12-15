@@ -4,6 +4,7 @@
 #include "cdx/diagnostic_views.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static cdx_project_facts project_facts;
@@ -160,20 +161,46 @@ void cdx_failure_loop_call(const cdx_json *request, int arguments,
     cdx_json_raw(output, ",\"reminder\":"); cdx_json_quote(output, decision.reminder, strlen(decision.reminder)); cdx_json_raw(output, "}");
 }
 
-void cdx_diagnostic_view_call(const cdx_json *request, int arguments,
-                              cdx_cancel_handle cancellation, cdx_json_output *output) {
-    int valid = arguments >= 0;
-    const char *raw = valid ? string_arg(request, arguments, "raw_log", 1, &valid) : NULL;
-    unsigned max_records = valid ? integer_arg(request, arguments, "max_records", CDX_DIAGNOSTIC_MAX_RECORDS, CDX_DIAGNOSTIC_MAX_RECORDS, &valid) : 0u;
+static void diagnostic_page(const char *raw, size_t length, size_t start, unsigned max_records,
+                            const char *stream, const cdx_capture_stream *capture, cdx_json_output *output) {
     cdx_diagnostic_result result;
+    const int converted = capture && capture->decoded;
     size_t i;
-    (void)cancellation;
-    if (!valid || !raw || !max_records) { result_error(output, "validation_error", "raw_log and max_records are required"); return; }
-    if (!cdx_diagnostic_parse(raw, strlen(raw), max_records, &result)) { result_error(output, "invalid_input", "diagnostic log is invalid"); return; }
+    if (length > CDX_DIAGNOSTIC_MAX_INPUT_BYTES) {
+        result_error(output, "invalid_input", "The diagnostic source exceeds 1048576 bytes");
+        return;
+    }
+    if (!capture && (start > length || (start && raw[start - 1u] != '\n'))) {
+        result_error(output, "validation_error", "start_offset must be zero or a line boundary after LF");
+        return;
+    }
+    if (!cdx_diagnostic_parse(converted ? capture->decoded : raw + start,
+                              converted ? capture->decoded_length : length - start, max_records, &result)) {
+        result_error(output, "invalid_input", "diagnostic log is invalid");
+        return;
+    }
+    if (converted) {
+        /* Converting CP936 can change line lengths. Page cursors stay in raw stream bytes. */
+        size_t position = start;
+        for (i = 0; i < result.count; ++i) {
+            const char *lf = (const char *)memchr(raw + position, '\n', length - position);
+            result.records[i].source_offset = position - start;
+            position = lf ? (size_t)(lf - raw) + 1u : length;
+        }
+        result.next_offset = position - start;
+    }
     cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, cdx_diagnostic_status_name(result.status), strlen(cdx_diagnostic_status_name(result.status)));
     cdx_json_raw(output, ",\"count\":"); cdx_json_uint(output, (unsigned long long)result.count);
     cdx_json_raw(output, ",\"unparsed_lines\":"); cdx_json_uint(output, (unsigned long long)result.unparsed_lines);
-    cdx_json_raw(output, ",\"source_bytes\":"); cdx_json_uint(output, (unsigned long long)result.source_bytes);
+    cdx_json_raw(output, ",\"source_bytes\":"); cdx_json_uint(output, length);
+    cdx_json_raw(output, ",\"next_offset\":");
+    if (result.truncated) cdx_json_uint(output, start + result.next_offset);
+    else cdx_json_raw(output, "null");
+    if (stream) {
+        cdx_json_raw(output, ",\"stream\":"); cdx_json_quote(output, stream, strlen(stream));
+        cdx_json_raw(output, ",\"stream_offset\":"); cdx_json_uint(output, capture->offset);
+        cdx_json_raw(output, ",\"stream_sha256\":"); cdx_json_quote(output, capture->sha256, 64u);
+    }
     cdx_json_raw(output, ",\"raw_log_available\":"); emit_bool(output, result.raw_log_available);
     cdx_json_raw(output, ",\"truncated\":"); emit_bool(output, result.truncated);
     cdx_json_raw(output, ",\"records\":[");
@@ -186,15 +213,58 @@ void cdx_diagnostic_view_call(const cdx_json *request, int arguments,
         cdx_json_raw(output, ",\"column\":"); cdx_json_uint(output, record->column);
         cdx_json_raw(output, ",\"code\":"); cdx_json_quote(output, record->code, strlen(record->code));
         cdx_json_raw(output, ",\"message\":"); cdx_json_quote(output, record->message, strlen(record->message));
-        cdx_json_raw(output, ",\"source_offset\":"); cdx_json_uint(output, (unsigned long long)record->source_offset);
+        cdx_json_raw(output, ",\"source_offset\":"); cdx_json_uint(output, start + record->source_offset);
         cdx_json_raw(output, "}");
     }
     cdx_json_raw(output, "]}");
 }
 
+void cdx_diagnostic_view_call(const cdx_json *request, int arguments,
+                              cdx_cancel_handle cancellation, cdx_json_output *output) {
+    int valid = arguments >= 0;
+    const char *raw = string_arg(request, arguments, "raw_log", 0, &valid);
+    const char *path = string_arg(request, arguments, "capture_log_path", 0, &valid);
+    const char *stream = string_arg(request, arguments, "stream", 0, &valid);
+    const char *encoding = string_arg(request, arguments, "output_encoding", 0, &valid);
+    unsigned start = integer_arg(request, arguments, "start_offset", 0, CDX_DIAGNOSTIC_MAX_INPUT_BYTES, &valid);
+    unsigned limit = integer_arg(request, arguments, "max_records", CDX_DIAGNOSTIC_MAX_RECORDS, CDX_DIAGNOSTIC_MAX_RECORDS, &valid);
+    cdx_capture_stream capture = {0};
+    const char *error;
+    if (encoding && (raw || (strcmp(encoding, "utf-8") && strcmp(encoding, "cp936") && strcmp(encoding, "gbk")))) {
+        result_error(output, "validation_error", "output_encoding is capture-only. Use utf-8, cp936 or gbk");
+        return;
+    }
+    if (!valid || !limit || (raw ? path || stream : !path || !stream || (strcmp(stream, "stdout") && strcmp(stream, "stderr")))) {
+        result_error(output, "validation_error", "Supply raw_log alone or capture_log_path with stream stdout or stderr. Use max_records 1..64 and start_offset 0..1048576");
+        return;
+    }
+    if (raw) {
+        diagnostic_page(raw, strlen(raw), start, limit, NULL, NULL, output);
+        return;
+    }
+    error = cdx_read_capture_stream(path, !strcmp(stream, "stderr"), encoding && strcmp(encoding, "utf-8"),
+                                    start, cancellation, &capture);
+    if (error) {
+        result_error(output, error, !strcmp(error, "encoding_error") ? "Selected stream contains NUL or cannot be decoded with output_encoding" :
+                     !strcmp(error, "validation_error") ? "Use an absolute capture path and a start_offset of zero or a raw line boundary after LF" :
+                     "Cannot read the selected CDX-CAPTURE-1 stream within the size and time limits");
+        return;
+    }
+    diagnostic_page((const char *)capture.file_bytes + capture.offset, capture.length, start, limit, stream, &capture, output);
+    free(capture.decoded);
+    free(capture.file_bytes);
+}
+
 static const char project_facts_schema[] = "{\"name\":\"project_facts\",\"title\":\"维护项目事实与失败指纹\",\"description\":\"Deterministic model-free project facts and normalized failure fingerprints. Facts retain confirmation/contradiction evidence and candidate/active/revoked state. Actions do not execute commands or call a model.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"action\"],\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"upsert\",\"revoke\",\"render\",\"fingerprint\",\"reset\"],\"description\":\"Operation to perform on the bounded fact store.\"},\"key\":{\"type\":\"string\",\"description\":\"Stable fact key; literal text without NUL or line breaks.\"},\"value\":{\"type\":\"string\",\"description\":\"Observed fact value retained with its evidence.\"},\"evidence\":{\"type\":\"string\",\"description\":\"Bounded human or tool evidence supporting this observation.\"},\"kind\":{\"type\":\"string\",\"enum\":[\"confirmation\",\"contradiction\"],\"description\":\"Evidence relation for an upsert.\"},\"raw\":{\"type\":\"string\",\"description\":\"Raw failure text to normalize into a stable fingerprint.\"}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false}}";
 static const char failure_loop_schema[] = "{\"name\":\"failure_loop\",\"title\":\"检查失败循环提醒\",\"description\":\"Deterministic host-side reminder for repeated failures. It emits at most one reminder per turn, requires human review for unknown or timed-out outcomes, and never replays work automatically.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"fingerprint\",\"evidence\",\"turn_id\",\"outcome\"],\"properties\":{\"fingerprint\":{\"type\":\"string\",\"description\":\"Normalized failure identity used for bounded repetition tracking.\"},\"evidence\":{\"type\":\"string\",\"description\":\"Bounded evidence text retained for human review.\"},\"turn_id\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000000,\"description\":\"Monotonically increasing host turn identifier.\"},\"progress\":{\"type\":\"boolean\",\"default\":false,\"description\":\"True records progress and resets the repeated-failure counter.\"},\"outcome\":{\"type\":\"string\",\"enum\":[\"failed\",\"unknown\",\"timed_out\",\"completed\",\"cancelled\"],\"description\":\"Observed outcome; unknown and timed_out block automatic replay.\"}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false}}";
-static const char diagnostic_view_schema[] = "{\"name\":\"diagnostic_view\",\"title\":\"解析搜索与构建诊断\",\"description\":\"Parse bounded ripgrep/build/test log lines into deterministic records while retaining paths, locations, partial or unknown status, and raw-log offsets. Unparsed lines are counted and never silently discarded.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"raw_log\"],\"properties\":{\"raw_log\":{\"type\":\"string\",\"maxLength\":1048576,\"description\":\"Complete borrowed search, compiler or test log text to parse once.\"},\"max_records\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":64,\"description\":\"Maximum diagnostic records; excess lines remain represented by output_limit.\"}}},\"annotations\":{\"readOnlyHint\":true}}";
+static const char diagnostic_view_schema[] =
+    "{\"name\":\"diagnostic_view\",\"title\":\"解析搜索与构建诊断\",\"description\":\"Parse search, build or test diagnostics from raw_log or a saved execute_program capture. Use capture_log_path and stream together to inspect output without replay. Follow next_offset on output_limit and compare stream_sha256 with the original execution. Partial and unknown preserve unparsed lines.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"raw_log\":{\"type\":\"string\",\"maxLength\":1048576,\"description\":\"Inline UTF-8 log up to 1 MiB. Omit when reading a capture.\"},"
+    "\"max_records\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":64,\"default\":64,\"description\":\"Maximum diagnostic records; excess lines remain represented by output_limit.\"},"
+    "\"capture_log_path\":{\"type\":\"string\",\"description\":\"Absolute CDX-CAPTURE-1 path. Select a NUL-free stream up to 1 MiB. Each call reads a fresh snapshot.\"},"
+    "\"output_encoding\":{\"type\":\"string\",\"enum\":[\"utf-8\",\"cp936\",\"gbk\"],\"description\":\"Capture only. One strict encoding for the entire selected stream. Default UTF-8. gbk is a CP936 alias. Offsets and SHA-256 use raw bytes.\"},"
+    "\"stream\":{\"type\":\"string\",\"enum\":[\"stdout\",\"stderr\"],\"description\":\"Required only with capture_log_path. Record offsets are relative to this stream.\"},"
+    "\"start_offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":1048576,\"default\":0,\"description\":\"Zero or a byte offset immediately after LF. Use next_offset to continue the same source.\"}}},"
+    "\"annotations\":{\"readOnlyHint\":true}}";
 
 const char *cdx_project_facts_tool_schema(void) { return project_facts_schema; }
 const char *cdx_failure_loop_tool_schema(void) { return failure_loop_schema; }

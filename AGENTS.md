@@ -33,6 +33,8 @@ For a new speculative defense or dependency outside the authorized scope, docume
 
 ## C implementation
 
+- Implement Cordonix features, examples and new acceptance logic in C11. Limit C++ to a necessary, explicitly scoped component. Do not add managed scripts or SDK dependencies to implement project features. External tools requested by callers remain separate programs.
+
 - Use standard C11 where possible and isolate Windows APIs in platform files.
 - Windows process ownership uses `CreateProcessW`, suspended startup, Job Object assignment before resume, bounded pipe readers and verified cleanup.
 - Windows paths use UTF-16 APIs; UTF-8 conversion is strict. CP936/GBK is explicit and round-trip checked.

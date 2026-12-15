@@ -593,6 +593,8 @@ static int schema_documented(const cdx_json *json, int schema, unsigned depth, u
     return i == 2 && (node < 0 || schema_documented(json, node, depth + 1, remaining));
 }
 
+static int document_loads(wire_client *client, unsigned id, unsigned long long *loads);
+
 static void batch_read_cases(wire_client *client) {
     static const char original[] = "head\r\n\xe4\xb8\xad\nlast";
     line_fixture *fixture = (line_fixture *)calloc(1, sizeof(*fixture));
@@ -640,15 +642,48 @@ static void batch_read_cases(wire_client *client) {
         string_is(&data, first, "status", "output_limit") && string_is(&data, second, "status", "not_run"));
     cdx_json_free(&data); cdx_json_output_free(&args);
     {
-        static const char *const invalid[] = {"{\"files\":[]}", "{\"files\":[{\"path\":false}]}",
-            "{\"files\":[{\"path\":\"relative.txt\"}]}", "{\"files\":[{}]}",
-            "{\"files\":[{\"path\":\"x\",\"raw\":true,\"tail_lines\":1}]}",
-            "{\"files\":[{\"path\":\"x\"}],\"timeout_ms\":false}"};
+        unsigned long long before = 0, after = 0;
+        cdx_json_output_init(&args);
+        cdx_json_raw(&args, "{\"files\":[{\"path\":");
+        cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+        cdx_json_raw(&args, "},{\"path\":");
+        cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+        cdx_json_raw(&args, ",\"name\":\"private label\",\"line_count\":1001}]}");
+        valid = document_loads(client, id++, &before);
+        valid = tool_call(client, "read_files", args.data, id++, &data) && valid;
+        record("MCP batch identifies the invalid second item before opening any document", valid &&
+            string_is(&data, 0, "status", "validation_error") &&
+            string_is(&data, 0, "message", "files[1].line_count must be an integer in 1..1000. No files were read") &&
+            document_loads(client, id++, &after) && before == after);
+        cdx_json_free(&data); cdx_json_output_free(&args);
+    }
+    {
+        static const struct { const char *args, *detail; } invalid[] = {
+            {"{\"files\":[]}", "1..32"},
+            {"{\"files\":[false]}", "files[0] must be a file request object"},
+            {"{\"files\":[{\"path\":false}]}", "files[0].path"},
+            {"{\"files\":[{\"path\":\"relative.txt\"}]}", "files[0].path"},
+            {"{\"files\":[{}]}", "files[0].path"},
+            {"{\"files\":[{\"path\":\"x\",\"name\":false}]}", "files[0].name"},
+            {"{\"files\":[{\"path\":\"x\",\"encoding\":\"invalid\"}]}", "files[0].encoding"},
+            {"{\"files\":[{\"path\":\"x\",\"start_line\":0}]}", "files[0].start_line"},
+            {"{\"files\":[{\"path\":\"x\",\"max_bytes\":262145}]}", "files[0].max_bytes"},
+            {"{\"files\":[{\"path\":\"x\",\"tail_lines\":0}]}", "files[0].tail_lines"},
+            {"{\"files\":[{\"path\":\"x\",\"raw\":1}]}", "files[0].raw"},
+            {"{\"files\":[{\"path\":\"x\",\"raw\":true,\"tail_lines\":1}]}", "files[0].tail_lines cannot be combined with raw=true"},
+            {"{\"files\":[{\"path\":\"x\",\"raw\":true,\"line_count\":5}]}", "files[0].line_count"},
+            {"{\"files\":[{\"path\":\"x\",\"offset\":0}]}", "files[0].offset"},
+            {"{\"files\":[{\"path\":\"x\"}],\"timeout_ms\":false}", "timeout_ms"}
+        };
         unsigned i;
         int all = 1;
         for (i = 0; i < sizeof(invalid) / sizeof(invalid[0]) && GetTickCount64() < deadline; ++i) {
-            valid = tool_call(client, "read_files", invalid[i], id++, &data);
-            all = all && valid && string_is(&data, 0, "status", "validation_error");
+            int message;
+            valid = tool_call(client, "read_files", invalid[i].args, id++, &data);
+            message = cdx_json_get(&data, 0, "message");
+            all = all && valid && string_is(&data, 0, "status", "validation_error") &&
+                message >= 0 && data.nodes[message].type == CDX_JSON_STRING &&
+                strstr(data.nodes[message].string, invalid[i].detail);
             cdx_json_free(&data);
         }
         record("MCP batch validates modes paths and typed limits", all && i == sizeof(invalid) / sizeof(invalid[0]));
@@ -699,6 +734,82 @@ static int presentation_call(wire_client *client, const char *name, const char *
     cdx_json_free(&response); cdx_json_output_free(&request); return valid;
 }
 
+static int program_fields_schema(const cdx_json *json, int fields, int requirements) {
+    static const char *const encodings[] = {"utf-8", "cp936", "gbk"};
+    int encoding = cdx_json_get(json, fields, "output_encoding");
+    int allowed = cdx_json_get(json, encoding, "enum");
+    int spec = cdx_json_get(json, fields, "template");
+    int options = cdx_json_get(json, spec, "properties");
+    int values = cdx_json_get(json, cdx_json_get(json, options, "kind"), "enum");
+    int required = cdx_json_get(json, requirements, "required"), node;
+    unsigned count;
+    if (!string_is(json, cdx_json_get(json, fields, "args"), "type", "array") ||
+        !string_is(json, encoding, "default", "utf-8") ||
+        allowed < 0 || json->nodes[allowed].type != CDX_JSON_ARRAY ||
+        values < 0 || json->nodes[values].type != CDX_JSON_ARRAY ||
+        required < 0 || json->nodes[required].type != CDX_JSON_ARRAY) return 0;
+    node = json->nodes[allowed].first;
+    for (count = 0; node >= 0 && count < 3u && GetTickCount64() < deadline; ++count) {
+        if (json->nodes[node].type != CDX_JSON_STRING || strcmp(json->nodes[node].string, encodings[count])) return 0;
+        node = json->nodes[node].next;
+    }
+    if (count != 3u || node >= 0) return 0;
+    node = json->nodes[required].first;
+    for (count = 0; node >= 0 && count < 2u && GetTickCount64() < deadline; ++count) {
+        if (json->nodes[node].type != CDX_JSON_STRING || strcmp(json->nodes[node].string, count ? "cwd" : "program")) return 0;
+        node = json->nodes[node].next;
+    }
+    if (count != 2u || node >= 0) return 0;
+    node = json->nodes[values].first;
+    for (count = 0; node >= 0 && count < 8u && GetTickCount64() < deadline; ++count) {
+        if (json->nodes[node].type != CDX_JSON_STRING) return 0;
+        node = json->nodes[node].next;
+    }
+    return count == 8u && node < 0;
+}
+
+static int execution_template_schema(const cdx_json *json, int schema) {
+    int fields = cdx_json_get(json, schema, "properties");
+    int steps = cdx_json_get(json, fields, "steps");
+    int minimum = cdx_json_get(json, steps, "minItems"), maximum = cdx_json_get(json, steps, "maxItems");
+    int item = cdx_json_get(json, steps, "items");
+    int step_fields = cdx_json_get(json, item, "properties");
+    int extra = cdx_json_get(json, item, "additionalProperties");
+    return cdx_json_get(json, schema, "required") < 0 && string_is(json, steps, "type", "array") &&
+        minimum >= 0 && json->nodes[minimum].number == 1 && maximum >= 0 && json->nodes[maximum].number == 8 &&
+        extra >= 0 && json->nodes[extra].type == CDX_JSON_BOOL && !json->nodes[extra].boolean &&
+        cdx_json_get(json, step_fields, "steps") < 0 &&
+        program_fields_schema(json, fields, cdx_json_get(json, schema, "else")) &&
+        program_fields_schema(json, step_fields, item);
+}
+
+static int decode_is(const cdx_json *data, const char *stream, const char *status) {
+    return string_is(data, cdx_json_get(data, 0, stream), "status", status);
+}
+
+static int decode_fixture(wire_client *client, const char *program, const char *mode, const char *encoding,
+                          unsigned id, cdx_json *data) {
+    cdx_json_output args;
+    int valid;
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, program, strlen(program));
+    cdx_json_raw(&args, ",\"args\":["); cdx_json_quote(&args, mode, strlen(mode));
+#ifdef _WIN32
+    cdx_json_raw(&args, "],\"cwd\":\"C:/Windows\"");
+#else
+    cdx_json_raw(&args, "],\"cwd\":\"/tmp\"");
+#endif
+    if (encoding) {
+        cdx_json_raw(&args, ",\"output_encoding\":");
+        cdx_json_quote(&args, encoding, strlen(encoding));
+    }
+    cdx_json_raw(&args, ",\"timeout_ms\":2000,\"purpose\":\"核对输出编码\"}");
+    memset(data, 0, sizeof(*data));
+    valid = !args.failed && presentation_call(client, "execute_program", args.data, NULL, 0, "核对输出编码", id, data);
+    cdx_json_output_free(&args);
+    return valid && bool_is(data, "cleanup_complete", 1);
+}
+
 static void presentation_cases(wire_client *client, const char *program) {
     line_fixture *fixture = (line_fixture *)calloc(1, sizeof(*fixture));
     cdx_json data;
@@ -734,6 +845,46 @@ static void presentation_cases(wire_client *client, const char *program) {
         NULL, 0, "发布 Issue 评论 · org/project #2101", 2205, &data);
     record("MCP execution without a progress token still shows the requested action on failure",
         valid && string_is(&data, 0, "status", "validation_error")); cdx_json_free(&data);
+    valid = presentation_call(client, "execute_program",
+        "{\"program\":\"docker.exe\",\"args\":[\"exec\",\"container\",\"secret\"],\"purpose\":\"核对容器进程\"}",
+        "\"slice-token\"", 1, "在容器内执行命令 · 用途：核对容器进程", 2206, &data);
+    record("MCP Docker summary agrees across progress, metadata and visible JSON without launching Docker",
+        valid && string_is(&data, 0, "status", "validation_error")); cdx_json_free(&data);
+    cdx_json_output_init(&arguments); cdx_json_raw(&arguments, "{\"files\":[{\"path\":");
+    cdx_json_quote(&arguments, fixture->utf8_path, strlen(fixture->utf8_path)); cdx_json_raw(&arguments, "}]}");
+    valid = presentation_call(client, "read_files", arguments.data, "\"slice-token\"", 1, "批量读取 1 项", 2207, &data);
+    record("MCP batch summary stays outside the operation byte budget", valid && number_is(&data, "completed", 1));
+    cdx_json_free(&data); cdx_json_output_free(&arguments);
+    valid = decode_fixture(client, program, "incompatible-lines", NULL, 2208, &data);
+    record("MCP default UTF-8 retains incompatible stdout bytes and successful process status", valid &&
+        string_is(&data, 0, "status", "encoding_error") && string_is(&data, 0, "process_status", "completed") &&
+        number_is(&data, "exit_code", 0) && string_is(&data, 0, "failure_kind", "output_decoding") &&
+        string_is(&data, 0, "stdout_base64", "5LitDQrW0M7ECm9r") && string_is(&data, 0, "stderr", "中\n") &&
+        decode_is(&data, "stdout_decode", "encoding_error") && decode_is(&data, "stderr_decode", "ok"));
+    cdx_json_free(&data);
+    valid = decode_fixture(client, program, "incompatible-lines", "cp936", 2209, &data);
+    record("MCP strict CP936 rejects UTF-8-only bytes in both streams without fallback", valid &&
+        string_is(&data, 0, "status", "encoding_error") && string_is(&data, 0, "process_status", "completed") &&
+        string_is(&data, 0, "stdout_base64", "5LitDQrW0M7ECm9r") && string_is(&data, 0, "stderr_base64", "5LitCg==") &&
+        decode_is(&data, "stdout_decode", "encoding_error") && decode_is(&data, "stderr_decode", "encoding_error"));
+    cdx_json_free(&data);
+    valid = decode_fixture(client, program, "cp936-lines", "cp936", 2210, &data);
+    {
+        int failure = cdx_json_get(&data, 0, "failure_kind");
+        /* C2 A9 represents 漏 in CP936 and © in UTF-8. */
+        record("MCP explicit CP936 applies even to lines also valid in UTF-8", valid &&
+            string_is(&data, 0, "status", "completed") && number_is(&data, "exit_code", 0) &&
+            failure >= 0 && data.nodes[failure].type == CDX_JSON_NULL &&
+            string_is(&data, 0, "stdout", "漏\r\n中文\nok") && string_is(&data, 0, "stderr", "中文\n") &&
+            decode_is(&data, "stdout_decode", "ok") && decode_is(&data, "stderr_decode", "ok"));
+    }
+    cdx_json_free(&data);
+    valid = decode_fixture(client, program, "broken-lines", "utf-8", 2211, &data);
+    record("MCP failed process with broken output retains exit status and Base64", valid &&
+        string_is(&data, 0, "status", "encoding_error") && string_is(&data, 0, "process_status", "failed") &&
+        number_is(&data, "exit_code", 23) && string_is(&data, 0, "failure_kind", "exit_code") &&
+        string_is(&data, 0, "stdout_base64", "b2sK/w==") && decode_is(&data, "stdout_decode", "encoding_error"));
+    cdx_json_free(&data);
     remove_line_fixture(fixture); free(fixture);
 }
 
@@ -1836,6 +1987,333 @@ cleanup:
     free(fixtures);
 }
 
+static void cp936_capture_cases(wire_client *client, const char *program) {
+    static const struct { const char *options, *status; } pages[] = {
+        {"\"stream\":\"stdout\"", "encoding_error"},
+        {"\"stream\":\"stdout\",\"output_encoding\":\"cp936\",\"max_records\":2", "output_limit"},
+        {"\"stream\":\"stdout\",\"output_encoding\":\"cp936\",\"start_offset\":9", "unknown"},
+        {"\"stream\":\"stdout\",\"output_encoding\":\"cp936\",\"start_offset\":8", "validation_error"},
+        {"\"stream\":\"stderr\",\"output_encoding\":\"gbk\"", "unknown"},
+        {"\"stream\":\"stdout\",\"output_encoding\":\"utf-8-cp936-lines\"", "validation_error"},
+        {"\"stream\":\"stdout\",\"output_encoding\":\"utf-8\",\"start_offset\":9", "encoding_error"}
+    };
+    cdx_json_output args;
+    cdx_json data = {0};
+    static const char hash[] = "6c1f71fd0d854576123e102965fac658e5cccc141a9137c797724a9889b71e71";
+    int valid;
+    size_t i;
+    line_fixture *paths = (line_fixture *)calloc(2, sizeof(*paths));
+    if (!paths || !filesystem_root(paths) || !filesystem_child(paths + 1, paths, "cp936.capture")) {
+        record("CP936 capture setup", 0);
+        if (paths) remove_fixture_directory(paths);
+        free(paths);
+        return;
+    }
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, program, strlen(program));
+    cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, paths->utf8_path, strlen(paths->utf8_path));
+    cdx_json_raw(&args, ",\"args\":[\"cp936-lines\"],\"timeout_ms\":2500,\"result_mode\":\"summary\",\"capture_log_path\":");
+    cdx_json_quote(&args, paths[1].utf8_path, strlen(paths[1].utf8_path)); cdx_json_raw(&args, "}");
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 3920, &data);
+    cdx_json_output_free(&args);
+    paths[1].owned = valid && string_is(&data, 0, "capture_log_status", "ok");
+    valid = paths[1].owned && string_is(&data, 0, "status", "encoding_error") &&
+            string_is(&data, 0, "process_status", "completed") && string_is(&data, 0, "failure_kind", "output_decoding") &&
+            string_is(&data, 0, "stdout_sha256", hash);
+    record("summary preserves the original binary capture after decoding failure", valid);
+    cdx_json_free(&data);
+    for (i = 0; valid && i < sizeof(pages) / sizeof(pages[0]) && GetTickCount64() < deadline; ++i) {
+        cdx_json_output_init(&args);
+        cdx_json_raw(&args, "{\"capture_log_path\":"); cdx_json_quote(&args, paths[1].utf8_path, strlen(paths[1].utf8_path));
+        cdx_json_raw(&args, ","); cdx_json_raw(&args, pages[i].options); cdx_json_raw(&args, "}");
+        valid = !args.failed && tool_call(client, "diagnostic_view", args.data, 3921u + (unsigned)i, &data) &&
+                string_is(&data, 0, "status", pages[i].status);
+        if (valid && (i == 1 || i == 2)) {
+            int records = cdx_json_get(&data, 0, "records");
+            int first = records >= 0 ? data.nodes[records].first : -1;
+            int second = first >= 0 ? data.nodes[first].next : -1;
+            int offset = cdx_json_get(&data, i == 1 ? second : first, "source_offset");
+            valid = string_is(&data, 0, "stream_sha256", hash) && number_is(&data, "source_bytes", 11) &&
+                offset >= 0 && data.nodes[offset].type == CDX_JSON_NUMBER &&
+                (i == 1 ? number_is(&data, "next_offset", 9) && data.nodes[offset].number == 4 &&
+                           string_is(&data, first, "message", "漏") && string_is(&data, second, "message", "中文") :
+                           data.nodes[offset].number == 9 && string_is(&data, first, "message", "ok"));
+        }
+        if (valid && i == 4) valid = number_is(&data, "source_bytes", 5);
+        record(pages[i].options, valid);
+        cdx_json_free(&data);
+        cdx_json_output_free(&args);
+    }
+    record("all diagnostic pages read from the same capture", i == sizeof(pages) / sizeof(pages[0]));
+    remove_line_fixture(paths + 1);
+    remove_fixture_directory(paths);
+    free(paths);
+}
+
+/* The named child is this test executable. It observes argv after native launch
+   without contacting Docker or GitHub, or invoking a compiler. */
+static int template_fixture(line_fixture *file, const line_fixture *root, const char *name) {
+#ifdef _WIN32
+    wchar_t source[32768];
+    char filename[32];
+    (void)snprintf(filename, sizeof(filename), "%s.exe", name);
+    if (!filesystem_child(file, root, filename) || !GetModuleFileNameW(NULL, source, _countof(source))) return 0;
+    file->owned = CopyFileW(source, file->path, TRUE) != 0;
+#else
+    char source[4096];
+    ssize_t length = readlink("/proc/self/exe", source, sizeof(source));
+    if (length < 0 || (size_t)length >= sizeof(source) || !filesystem_child(file, root, name)) return 0;
+    source[length] = 0;
+    file->owned = symlink(source, file->path) == 0;
+#endif
+    return file->owned;
+}
+
+static void execution_template_cases(wire_client *client, int pilot) {
+#ifdef _WIN32
+#define SAMPLE_PROJECT "C:/src/My App,1.csproj"
+#else
+#define SAMPLE_PROJECT "/src/My App,1.csproj"
+#endif
+    enum { ROOT, DOCKER, GH, DOTNET, GIT, PATHS };
+    static const char *const names[] = {"", "docker", "gh", "dotnet", "git"};
+    static const struct { const char *label; unsigned program; const char *input, *expected; } cases[] = {
+        {"docker_ps", DOCKER, "{\"kind\":\"docker_ps\",\"all\":true}", "ps|--all"},
+        {"docker_logs default tail", DOCKER, "{\"kind\":\"docker_logs\",\"container\":\"demo\"}", "logs|--tail|100|demo"},
+        {"docker_logs explicit tail", DOCKER, "{\"kind\":\"docker_logs\",\"container\":\"demo\",\"tail\":7}", "logs|--tail|7|demo"},
+        {"gh_pr_view", GH, "{\"kind\":\"gh_pr_view\",\"repo\":\"org/project\",\"number\":17}", "pr|view|17|--repo|org/project"},
+        {"gh_issue_view", GH, "{\"kind\":\"gh_issue_view\",\"repo\":\"org/project\",\"number\":82}", "issue|view|82|--repo|org/project"},
+        {"dotnet_build", DOTNET, "{\"kind\":\"dotnet_build\",\"project\":\"" SAMPLE_PROJECT "\",\"configuration\":\"Release\",\"no_restore\":true}",
+            "build|" SAMPLE_PROJECT "|--configuration|Release|--no-restore"},
+        {"dotnet_test", DOTNET, "{\"kind\":\"dotnet_test\",\"project\":\"" SAMPLE_PROJECT "\"}", "test|" SAMPLE_PROJECT},
+        {"git_diff literal files", GIT, "{\"kind\":\"git_diff\",\"stat\":true,\"staged\":true,\"files\":[\"--one\",\"a,b [x].c\"]}",
+            "--no-pager|--literal-pathspecs|diff|--cached|--stat|--|--one|a,b [x].c"},
+        {"git_log default limit", GIT, "{\"kind\":\"git_log\"}", "--no-pager|--literal-pathspecs|log|--oneline|-n|10|--"},
+        {"reject missing template kind", GIT, "{}", NULL},
+        {"reject mixed args and template", DOCKER, "{\"kind\":\"docker_ps\"},\"args\":[]", NULL},
+        {"reject mismatched executable", GH, "{\"kind\":\"docker_ps\"}", NULL},
+        {"reject unknown template member", DOCKER, "{\"kind\":\"docker_ps\",\"al\":true}", NULL},
+        {"reject wrong option type", DOCKER, "{\"kind\":\"docker_ps\",\"all\":\"true\"}", NULL},
+        {"reject excessive tail", DOCKER, "{\"kind\":\"docker_logs\",\"container\":\"demo\",\"tail\":1001}", NULL},
+        {"reject missing container", DOCKER, "{\"kind\":\"docker_logs\"}", NULL},
+        {"reject invalid GitHub number", GH, "{\"kind\":\"gh_pr_view\",\"repo\":\"org/project\",\"number\":0}", NULL},
+        {"reject relative project", DOTNET, "{\"kind\":\"dotnet_test\",\"project\":\"relative.csproj\"}", NULL},
+        {"reject invalid literal file", GIT, "{\"kind\":\"git_diff\",\"files\":[\"good.c\",42]}", NULL},
+        {"reject zero log count", GIT, "{\"kind\":\"git_log\",\"limit\":0}", NULL}
+    };
+#undef SAMPLE_PROJECT
+    line_fixture *paths = (line_fixture *)calloc(PATHS, sizeof(*paths));
+    size_t i, limit = pilot ? 1u : sizeof(cases) / sizeof(cases[0]);
+    if (!paths) { record("MCP template fixture allocation", 0); return; }
+    if (!filesystem_root(&paths[ROOT])) { record("MCP template fixture root", 0); free(paths); return; }
+    for (i = 0; i < limit && GetTickCount64() < deadline; ++i) {
+        line_fixture *file = &paths[cases[i].program];
+        cdx_json_output args;
+        cdx_json data = {0};
+        int valid;
+        if (!file->owned && !template_fixture(file, &paths[ROOT], names[cases[i].program])) break;
+        cdx_json_output_init(&args);
+        cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, file->utf8_path, strlen(file->utf8_path));
+        cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, paths[ROOT].utf8_path, strlen(paths[ROOT].utf8_path));
+        cdx_json_raw(&args, ",\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},\"timeout_ms\":2500,\"purpose\":\"核对参数\",\"template\":");
+        cdx_json_raw(&args, cases[i].input); cdx_json_raw(&args, "}");
+        valid = !args.failed && presentation_call(client, "execute_program", args.data, NULL, 0, "核对参数", 3800u + (unsigned)i, &data);
+        if (cases[i].expected)
+            valid = valid && string_is(&data, 0, "status", "completed") && bool_is(&data, "cleanup_complete", 1) &&
+                string_is(&data, 0, "stdout", cases[i].expected);
+        else
+            valid = valid && string_is(&data, 0, "status", "validation_error") && bool_is(&data, "started", 0);
+        record(cases[i].label, valid);
+        cdx_json_free(&data); cdx_json_output_free(&args);
+    }
+    record("MCP template cases finish within budget", i == limit);
+    for (i = 1u; i < PATHS; ++i) remove_line_fixture(&paths[i]);
+    remove_fixture_directory(&paths[ROOT]);
+    free(paths);
+}
+
+/* The MCP server inherits this test process's environment, including git_status
+   calls that do not expose an env argument. Keep inherited repositories out. */
+static int isolate_git_fixture(void) {
+    static const char *const names[] = {
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+        "GIT_NAMESPACE", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]) && GetTickCount64() < deadline; ++i) {
+#ifdef _WIN32
+        if (GetEnvironmentVariableA(names[i], NULL, 0) && !SetEnvironmentVariableA(names[i], NULL)) return 0;
+#else
+        if (unsetenv(names[i])) return 0;
+#endif
+    }
+    if (i != sizeof(names) / sizeof(names[0])) return 0;
+#ifdef _WIN32
+    return SetEnvironmentVariableW(L"GIT_CONFIG_NOSYSTEM", L"1") && SetEnvironmentVariableW(L"GIT_CONFIG_GLOBAL", L"NUL");
+#else
+    return !setenv("GIT_CONFIG_NOSYSTEM", "1", 1) && !setenv("GIT_CONFIG_GLOBAL", "/dev/null", 1);
+#endif
+}
+
+/* Only descend from the new, exclusively owned fixture directory. Git object
+   filenames depend on the commit and are read-only on Windows. */
+static int remove_git_fixture(line_fixture *root, unsigned depth, unsigned *budget, ULONGLONG end) {
+    line_fixture *child;
+    int ok = 0;
+    if (!root->owned || !depth || !*budget || GetTickCount64() >= end) return 0;
+    child = (line_fixture *)calloc(1, sizeof(*child));
+    if (!child) return 0;
+#ifdef _WIN32
+    {
+        WIN32_FIND_DATAW entry;
+        HANDLE scan = INVALID_HANDLE_VALUE;
+        DWORD attributes = GetFileAttributesW(root->path);
+        if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT) && filesystem_child(child, root, "*"))
+            scan = FindFirstFileW(child->path, &entry);
+        if (scan != INVALID_HANDLE_VALUE) {
+            do {
+                char name[1024];
+                if (!*budget || GetTickCount64() >= end) break;
+                --*budget;
+                if (!wcscmp(entry.cFileName, L".") || !wcscmp(entry.cFileName, L"..")) continue;
+                if ((entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                    !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry.cFileName, -1, name, sizeof(name), NULL, NULL) ||
+                    !filesystem_child(child, root, name)) break;
+                if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    child->owned = 1;
+                    if (!remove_git_fixture(child, depth - 1, budget, end)) break;
+                } else if (!SetFileAttributesW(child->path, FILE_ATTRIBUTE_NORMAL) || !DeleteFileW(child->path)) break;
+            } while (FindNextFileW(scan, &entry));
+            FindClose(scan);
+            ok = RemoveDirectoryW(root->path) != 0;
+        }
+    }
+#else
+    {
+        struct stat st;
+        DIR *scan = !lstat(root->path, &st) && S_ISDIR(st.st_mode) ? opendir(root->path) : NULL;
+        struct dirent *entry;
+        if (scan) {
+            while (*budget && GetTickCount64() < end && (entry = readdir(scan)) != NULL) {
+                --*budget;
+                if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+                if (!filesystem_child(child, root, entry->d_name) || lstat(child->path, &st)) break;
+                if (S_ISDIR(st.st_mode)) {
+                    child->owned = 1;
+                    if (!remove_git_fixture(child, depth - 1, budget, end)) break;
+                } else if (!S_ISREG(st.st_mode) || unlink(child->path)) break;
+            }
+            closedir(scan);
+            ok = !rmdir(root->path);
+        }
+    }
+#endif
+    free(child);
+    return ok;
+}
+
+static void first_call_cases(wire_client *client, const char *git, int pilot) {
+    static const char *const files[] = {"-中文, A[1].txt", "-中文, A1.txt"};
+    static const struct { const char *name, *options; } steps[] = {
+        {"read_file", NULL},
+        {"init", "\"args\":[\"init\",\"--quiet\",\"--template=\"]"},
+        {"add", "\"args\":[\"add\",\"--\",\".\"]"},
+        {"commit", "\"args\":[\"-c\",\"user.name=Cordonix\",\"-c\",\"user.email=test@example.invalid\",\"commit\",\"--quiet\",\"-m\",\"first-call-fixture\"]"},
+        {"git_status", NULL},
+        {"git_diff", "\"template\":{\"kind\":\"git_diff\",\"files\":[\"-中文, A[1].txt\"]}"},
+        {"git_log", "\"template\":{\"kind\":\"git_log\",\"files\":[\"-中文, A[1].txt\"],\"limit\":1}"}
+    };
+    line_fixture *paths;
+    unsigned i, attempted = 0, succeeded = 0, budget = 96, limit = pilot ? 1u : (unsigned)(sizeof(steps) / sizeof(steps[0]));
+    if (!git || !*git) { (void)fputs("MCP real Git first-call NOT_RUN (CDX_GIT unset)\n", stderr); return; }
+    paths = (line_fixture *)calloc(3, sizeof(*paths));
+    if (!paths || !filesystem_root(&paths[0])) { record("MCP first-call root", 0); free(paths); return; }
+    if (!filesystem_child(&paths[1], paths, files[0]) || !filesystem_child(&paths[2], paths, files[1]) ||
+        !write_line_fixture(&paths[1], "original\n", 9, 1) || !write_line_fixture(&paths[2], "decoy\n", 6, 1)) {
+        record("MCP first-call files", 0);
+        goto cleanup;
+    }
+    for (i = 0; i < limit && GetTickCount64() < deadline; ++i) {
+        cdx_json data = {0};
+        int valid, task = i == 0 || i >= 4;
+        if (i == 4 && (!write_line_fixture(&paths[1], "wanted-change\n", 14, 0) ||
+                       !write_line_fixture(&paths[2], "unrelated-change\n", 17, 0))) break;
+        if (task) ++attempted;
+        if (!i) {
+            valid = call_file_tool(client, "read_file", &paths[1], ",\"raw\":true", 3900, &data) &&
+                string_is(&data, 0, "status", "ok") && string_is(&data, 0, "text", "original\n");
+        } else {
+            cdx_json_output args;
+            cdx_json_output_init(&args);
+            cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, git, strlen(git));
+            cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, paths[0].utf8_path, strlen(paths[0].utf8_path));
+            cdx_json_raw(&args, ",\"timeout_ms\":3000");
+            if (steps[i].options) {
+                cdx_json_raw(&args, ",\"purpose\":\"核对首次调用\",");
+                cdx_json_raw(&args, steps[i].options);
+            }
+            cdx_json_raw(&args, "}");
+            valid = !args.failed && (steps[i].options ?
+                presentation_call(client, "execute_program", args.data, NULL, 0, "核对首次调用", 3900 + i, &data) :
+                tool_call(client, "git_status", args.data, 3900 + i, &data));
+            cdx_json_output_free(&args);
+            valid = valid && string_is(&data, 0, "status", "completed") &&
+                number_is(&data, "exit_code", 0) && bool_is(&data, "cleanup_complete", 1);
+            if (valid && i == 4) {
+                int entries = cdx_json_get(&data, 0, "entries");
+                int a = entries >= 0 ? data.nodes[entries].first : -1;
+                int b = a >= 0 ? data.nodes[a].next : -1;
+                valid = bool_is(&data, "truncated", 0) && b >= 0 && data.nodes[b].next < 0 &&
+                    ((string_is(&data, a, "path", files[0]) && string_is(&data, b, "path", files[1])) ||
+                     (string_is(&data, a, "path", files[1]) && string_is(&data, b, "path", files[0])));
+            } else if (valid && i >= 5) {
+                int node = cdx_json_get(&data, 0, "stdout");
+                const char *out = node >= 0 ? data.nodes[node].string : NULL;
+                valid = out && bool_is(&data, "output_truncated", 0) &&
+                    strstr(out, i == 5 ? "+wanted-change" : "first-call-fixture") && !strstr(out, "unrelated-change");
+            }
+        }
+        cdx_json_free(&data);
+        record(steps[i].name, valid);
+        if (!valid) break;
+        if (task) ++succeeded;
+    }
+    record("MCP first-call corpus complete within deadline", i == limit);
+cleanup:
+    printf("{\"first_call\":{\"passed\":%u,\"attempted\":%u},\"retries\":0}\n", succeeded, attempted);
+    record("MCP first-call repository removed", remove_git_fixture(paths, 6, &budget, GetTickCount64() + 5000));
+    free(paths);
+}
+
+static void execution_validation_cases(wire_client *client, int pilot) {
+    static const struct { const char *args, *detail; } cases[] = {
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_limit_bytes\":262145}", "output_limit_bytes must be an integer in 1..262144"},
+        {"{\"program\":false}", "program must be an absolute executable path string"},
+        {"{\"program\":\"x\",\"cwd\":null}", "cwd must be an absolute directory path string"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":\"private\"}", "args must be an array of strings, use [] for no arguments"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[\"private\",4]}", "args[1] must be a string"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"timeout_ms\":0}", "timeout_ms must be an integer in 1..1800000"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"stdin\":false}", "stdin must be a UTF-8 string"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_encoding\":\"private\"}", "output_encoding must be utf-8, cp936 or gbk"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_encoding\":\"utf-8-cp936-lines\"}", "output_encoding must be utf-8, cp936 or gbk"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"result_mode\":\"private\"}", "result_mode must be full or summary"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"result_mode\":\"summary\"}", "capture_log_path is required for result_mode=summary"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"summary_tail_bytes\":8193}", "summary_tail_bytes must be an integer in 1..8192"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"expected_exit_codes\":[0,-1]}", "expected_exit_codes[1] must be an integer in 0..2147483647"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"env\":{\"ok\":\"private\",\"private\":4}}", "env entry at index 1 must have a string or null value"}
+    };
+    size_t i, limit = pilot ? 1u : sizeof(cases) / sizeof(cases[0]);
+    for (i = 0; i < limit && GetTickCount64() < deadline; ++i) {
+        cdx_json data;
+        int valid = tool_call(client, "execute_program", cases[i].args, 3700u + (unsigned)i, &data);
+        record(cases[i].detail, valid && string_is(&data, 0, "status", "validation_error") &&
+            bool_is(&data, "started", 0) && string_is(&data, 0, "message", cases[i].detail));
+        cdx_json_free(&data);
+    }
+    record("MCP execution validation cases finish within budget", i == limit);
+}
+
 static void environment_cases(wire_client *client, const char *fixture) {
     static const struct { const char *extra, *status, *value; } cases[] = {
         {"", "completed", "parent"},
@@ -1870,7 +2348,8 @@ static void environment_cases(wire_client *client, const char *fixture) {
             wire_read(client, &response) && wire_tool_data(&response, &data);
         (void)snprintf(label, sizeof(label), "MCP child environment case %u", (unsigned)i + 1u);
         record(label, valid && string_is(&data, 0, "status", cases[i].status) &&
-            (!cases[i].value || string_is(&data, 0, "stdout", cases[i].value)));
+            (cases[i].value ? string_is(&data, 0, "stdout", cases[i].value) && cdx_json_get(&data, 0, "started") < 0 :
+                bool_is(&data, "started", 0)));
         cdx_json_output_free(&request); cdx_json_free(&response); cdx_json_free(&data);
     }
     record("MCP environment cases finish within budget", i == sizeof(cases) / sizeof(cases[0]));
@@ -1913,6 +2392,122 @@ static int fixture_absent(const line_fixture *fixture) {
 #else
     return access(fixture->path, F_OK) != 0 && errno == ENOENT;
 #endif
+}
+
+static void execution_step(cdx_json_output *args, const char *program, const char *cwd,
+                           const char *options, const line_fixture *capture) {
+    cdx_json_raw(args, "{\"program\":"); cdx_json_quote(args, program, strlen(program));
+    cdx_json_raw(args, ",\"cwd\":"); cdx_json_quote(args, cwd, strlen(cwd));
+    cdx_json_raw(args, ","); cdx_json_raw(args, options);
+    if (capture) {
+        cdx_json_raw(args, ",\"capture_log_path\":");
+        cdx_json_quote(args, capture->utf8_path, strlen(capture->utf8_path));
+    }
+    cdx_json_raw(args, "}");
+}
+
+static int cancel_second_step(wire_client *client, const char *args, const line_fixture *first, cdx_json *data) {
+    static const char cancel[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3999}}\n";
+    cdx_json response = {0};
+    unsigned i;
+    int valid = wire_tool_send(client, "execute_program", args, 3999);
+    /* Wait for the first capture before interrupting the sleeping second child. */
+    for (i = 0; valid && i < 100 && GetTickCount64() < deadline && fixture_absent(first); ++i) Sleep(10);
+    if (valid) Sleep(50);
+    valid = valid && wire_send(client, cancel, sizeof(cancel) - 1u) && wire_read(client, &response) &&
+        number_is(&response, "id", 3999) && wire_tool_data(&response, data);
+    cdx_json_free(&response);
+    return valid;
+}
+
+static void execution_batch_cases(wire_client *client, const char *fixture) {
+    enum { ROOT, GIT, FIRST, LAST, PATHS };
+    static const struct { const char *label, *options, *status; unsigned timeout; } cases[] = {
+        {"ordered argv and template", "\"args\":[\"a,b\",\"q\\\"uote\",\"$()\",\"\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"}", "completed", 4000},
+        {"later argument index", "\"args\":[\"env\",4]", "validation_error", 4000},
+        {"no mixed decoder", "\"args\":[],\"output_encoding\":\"utf-8-cp936-lines\"", "validation_error", 4000},
+        {"no nested steps", "\"args\":[],\"steps\":[]", "validation_error", 4000},
+        {"aggregate byte budget", "\"args\":[],\"output_limit_bytes\":262144", "validation_error", 4000},
+        {"invalid working directory", NULL, "validation_error", 4000},
+        {"independent expected exits", "\"args\":[\"exit23\"]", "failed", 4000},
+        {"stop on undecodable output", "\"args\":[\"invalid-utf8\"]", "encoding_error", 4000},
+        {"shared timeout", "\"args\":[\"sleep\"]", "timed_out", 100},
+        {"shared timeout with cleanup", "\"args\":[\"sleep\"]", "timed_out", 600},
+        {"active cancellation", "\"args\":[\"sleep\"]", "cancelled", 4000}
+    };
+    size_t i;
+    line_fixture *paths = (line_fixture *)calloc(PATHS, sizeof(*paths));
+    if (!paths) { record("MCP batch fixture allocation", 0); return; }
+    if (!filesystem_root(&paths[ROOT]) || !template_fixture(&paths[GIT], &paths[ROOT], "git") ||
+        !filesystem_child(&paths[FIRST], &paths[ROOT], "first.capture") ||
+        !filesystem_child(&paths[LAST], &paths[ROOT], "last.capture")) {
+        record("MCP batch fixture setup", 0);
+        goto done;
+    }
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]) && GetTickCount64() < deadline; ++i) {
+        cdx_json_output args;
+        cdx_json data = {0};
+        int valid, success = !strcmp(cases[i].status, "completed");
+        const char *cwd = paths[ROOT].utf8_path;
+        cdx_json_output_init(&args);
+        cdx_json_raw(&args, "{\"timeout_ms\":"); cdx_json_uint(&args, cases[i].timeout);
+        cdx_json_raw(&args, ",\"steps\":[");
+        execution_step(&args, fixture, cwd, "\"args\":[\"exit23\"],\"expected_exit_codes\":[23],\"purpose\":\"验收退出码\"", &paths[FIRST]);
+        cdx_json_raw(&args, ",");
+        if (cases[i].options) {
+            cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, success ? paths[GIT].utf8_path : fixture, strlen(success ? paths[GIT].utf8_path : fixture));
+            cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, cwd, strlen(cwd));
+            cdx_json_raw(&args, ","); cdx_json_raw(&args, cases[i].options);
+            cdx_json_raw(&args, "}");
+        } else execution_step(&args, fixture, "relative", "\"args\":[]", NULL);
+        cdx_json_raw(&args, ",");
+        execution_step(&args, paths[GIT].utf8_path, cwd,
+            "\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},\"template\":{\"kind\":\"git_diff\",\"files\":[\"-a,b [x]\",\"ok.txt\"]}",
+            &paths[LAST]);
+        cdx_json_raw(&args, "]}");
+        valid = !args.failed && (!strcmp(cases[i].status, "cancelled")
+            ? cancel_second_step(client, args.data, &paths[FIRST], &data)
+            : tool_call(client, "execute_program", args.data, 3950u + (unsigned)i, &data));
+        paths[FIRST].owned = !fixture_absent(&paths[FIRST]);
+        paths[LAST].owned = !fixture_absent(&paths[LAST]);
+        valid = valid && string_is(&data, 0, "status", cases[i].status) && paths[LAST].owned == success;
+        if (!strcmp(cases[i].status, "validation_error")) {
+            int message = cdx_json_get(&data, 0, "message");
+            valid = valid && !paths[FIRST].owned && bool_is(&data, "started", 0) &&
+                (i != 1 || (message >= 0 && data.nodes[message].type == CDX_JSON_STRING &&
+                    strstr(data.nodes[message].string, "steps[1].args[1]")));
+        } else {
+            int steps = cdx_json_get(&data, 0, "steps");
+            int first = steps < 0 ? -1 : data.nodes[steps].first;
+            int second = first < 0 ? -1 : data.nodes[first].next;
+            int last = second < 0 ? -1 : data.nodes[second].next;
+            int summary = cdx_json_get(&data, first, "call_summary");
+            int code = cdx_json_get(&data, first, "exit_code");
+            int cleaned = cdx_json_get(&data, second, "cleanup_complete");
+            valid = valid && number_is(&data, "count", 3) && number_is(&data, "attempted", success ? 3 : 2) &&
+                number_is(&data, "not_run", success ? 0 : 1) && paths[FIRST].owned &&
+                string_is(&data, first, "status", "completed") && code >= 0 && data.nodes[code].number == 23 &&
+                summary >= 0 && data.nodes[summary].type == CDX_JSON_STRING && strstr(data.nodes[summary].string, "验收退出码") &&
+                string_is(&data, second, "status", cases[i].status) && cleaned >= 0 && data.nodes[cleaned].boolean &&
+                string_is(&data, last, "status", success ? "completed" : "not_run") && data.nodes[last].next < 0;
+            if (success) valid = valid && string_is(&data, second, "stdout", "a,b|q\"uote|$()|") &&
+                string_is(&data, last, "stdout", "--no-pager|--literal-pathspecs|diff|--|-a,b [x]|ok.txt");
+            if (!strcmp(cases[i].status, "timed_out")) {
+                int elapsed = cdx_json_get(&data, second, "elapsed_ms");
+                valid = valid && elapsed >= 0 && data.nodes[elapsed].type == CDX_JSON_NUMBER && data.nodes[elapsed].number < 3000;
+            }
+            if (!strcmp(cases[i].status, "encoding_error")) valid = valid &&
+                string_is(&data, second, "process_status", "completed") && string_is(&data, second, "stdout_base64", "dmFsaWT/Cg==");
+        }
+        remove_line_fixture(&paths[FIRST]); remove_line_fixture(&paths[LAST]);
+        record(cases[i].label, valid && fixture_absent(&paths[FIRST]) && fixture_absent(&paths[LAST]));
+        cdx_json_free(&data); cdx_json_output_free(&args);
+    }
+    record("MCP execution batches finish within budget", i == sizeof(cases) / sizeof(cases[0]));
+done:
+    remove_line_fixture(&paths[GIT]);
+    remove_fixture_directory(&paths[ROOT]);
+    free(paths);
 }
 
 static void queue_core_cases(void) {
@@ -2398,6 +2993,17 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     static const char nul_frame[] = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\0ignored\n";
     static const char cancel[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":11}}\n";
     deadline = GetTickCount64() + 60000;
+#ifdef _WIN32
+    wchar_t git_path[32768];
+    char git[32768] = "";
+    DWORD git_length = GetEnvironmentVariableW(L"CDX_GIT", git_path, _countof(git_path));
+    if (git_length >= _countof(git_path) || (git_length &&
+        !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, git_path, -1, git, sizeof(git), NULL, NULL))) return 1;
+#else
+    const char *git = getenv("CDX_GIT");
+    if (!git) git = "";
+#endif
+    if (*git && !isolate_git_fixture()) return 1;
     memset(&response, 0, sizeof(response)); memset(&data, 0, sizeof(data));
 #ifdef _WIN32
     if (!SetEnvironmentVariableW(L"CDX_MCP_ENV_20261030", L"parent")) return 1;
@@ -2424,6 +3030,8 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (description < 0 || response.nodes[description].type != CDX_JSON_STRING || !*response.nodes[description].string ||
                 !schema_documented(&response, schema, 0, &remaining)) schemas_valid = 0;
             if (string_is(&response, tool, "name", "execute_program")) execution_title = string_is(&response, tool, "title", "执行本地程序");
+            if (string_is(&response, tool, "name", "execute_program"))
+                record("MCP single and sequential execution expose eight templates and strict output encodings", execution_template_schema(&response, schema));
             if (string_is(&response, tool, "name", "stat")) stat_title = title >= 0;
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
@@ -2434,7 +3042,11 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             (pilot ? count == 1 : count == 39 && tool < 0));
     }
     cdx_json_free(&response);
+    execution_validation_cases(&client, pilot);
+    execution_template_cases(&client, pilot);
+    first_call_cases(&client, git, pilot);
     if (pilot) { create_file_cases(&client, 1); record("MCP EOF exits cleanly", wire_stop(&client)); return passed == total ? 0 : 1; }
+    execution_batch_cases(&client, fixture);
     queue_core_cases();
     queue_cases(program, fixture);
     process_snapshot_cases(&client);
@@ -2459,6 +3071,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     record("MCP rejects raw NUL without truncation", node >= 0 && response.nodes[node].number == -32700); cdx_json_free(&response);
     workspace_cases(&client);
     presentation_cases(&client, fixture);
+    cp936_capture_cases(&client, fixture);
     create_file_cases(&client, 0);
     line_read_cases(&client);
     tail_raw_cases(&client);
@@ -2632,7 +3245,16 @@ static void process_query_cases(wire_client *client) {
 int main(int argc, char **argv) {
 #ifndef _WIN32
     (void)signal(SIGPIPE, SIG_IGN);
+    if (getenv("CDX_TEST_ARGV_ONLY")) {
+#else
+    if (GetEnvironmentVariableW(L"CDX_TEST_ARGV_ONLY", NULL, 0)) {
 #endif
+        int i;
+        deadline = GetTickCount64() + 1000;
+        for (i = 1; i < argc && i <= 32 && GetTickCount64() < deadline; ++i)
+            (void)printf("%s%s", i == 1 ? "" : "|", argv[i]);
+        return i == argc ? 0 : 1;
+    }
     if (argc != 3 && argc != 4) { fprintf(stderr, "Usage: cdx-stdio-tests cdx.exe fixture.exe [--pilot]\n"); return 2; }
     return wire_suite(argv[1], argv[2], argc == 4 && strcmp(argv[3], "--pilot") == 0);
 }

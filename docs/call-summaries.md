@@ -4,6 +4,11 @@ Cordonix derives one short Chinese summary from a tool call's existing arguments
 
 | Existing request | Example summary |
 |---|---|
+| `git_diff` with `staged` and a file | `git：查看已暂存差异 · src/a,b.c` |
+| `gh_pr_view` with a repository and number | `gh：查看 PR · org/repo #17` |
+| `docker.exe exec` with a stated purpose | `docker.exe：在容器内执行命令 · laneapp · 用途：核对容器进程` |
+| `read_files` with two items | `批量读取 2 项 · src/a.c` |
+| `diagnostic_view` with a capture and `stream=stderr` | `解析执行日志 · stderr` |
 | `execute_program` with `git.exe status` in Cordonix | `git.exe：查看仓库修改状态 · Cordonix` |
 | `execute_program` with `git diff` | `git：查看代码差异 · Cordonix` |
 | `execute_program` with `gh.exe issue comment 2101 -R Xabaril/AspNetCore.Diagnostics.HealthChecks` | `gh.exe：发布 Issue 评论 · Xabaril/AspNetCore.Diagnostics.HealthChecks #2101 · HealthChecks` |
@@ -20,6 +25,12 @@ The summary describes the requested operation. The existing status, exit code an
 `execute_program` accepts an optional `purpose` for scripts, custom binaries and opaque API calls. Use it for a short, user-facing reason. For example, a GraphQL request can show `gh.exe：调用 GitHub GraphQL API · 用途：读取上游讨论`. The server displays this as a caller statement alongside the action it recognizes. It flattens line breaks, bounds the text and keeps it out of the child process inputs. The formatter uses selected arguments for recognized commands. GitHub summary extraction skips comment bodies, GraphQL payloads and URL query strings. For a batch that makes externally visible changes, the caller can state the action and target once before the batch so the user sees it while tool rows are collapsed.
 
 ## Result metadata
+
+[Templates](mcp-tool-guide.md#command-templates) describe the requested action
+before launch. The summary shows the first Git path and total for multiple paths,
+the project or script, the container, or the repository and item number when supplied.
+Log summaries include the requested commit or line count. The summary omits
+raw argument values from the template. Check the response status before describing the outcome.
 
 The MCP `tools/call` result includes presentation metadata.
 
@@ -67,6 +78,17 @@ Before the operation, the server sends:
 The final tool result carries the same summary. Tokens may be strings or numbers; numeric spelling is retained without conversion through floating point. Calls without a token receive no new notification. An unsupported token type is ignored for presentation and leaves operation validation unchanged.
 
 ## Client rendering and validation
+
+For each program call the server asks the agent to give a short visible report
+in the user's language. Include the executable, the specific reason and the
+observed result. If a request was rejected, say it did not start when
+`started=false` is present. If the process completed but decoding failed,
+report both facts. Never infer a successful write from a purpose string.
+The instruction is guidance for the agent. It cannot control the host's UI.
+
+The optional [one-shot CLI](mcp-tool-guide.md#one-shot-execution) prints a
+completion line to stderr even without a chat client. Its stdout stays JSON.
+The existing `--request` interface keeps its original output.
 
 A client can use the progress message while running and result `_meta["cordonix/summary"]` after completion, falling back to the fixed tool title. Grouped calls can list their individual summaries without asking the model to write another overview. Cordonix cannot force a host to replace its collapsed-row labels.
 

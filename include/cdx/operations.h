@@ -3,6 +3,16 @@
 #include "cdx/json.h"
 #include "cdx/platform.h"
 #include "cdx/tool_profiles.h"
+typedef struct cdx_execution_outcome {
+    const char *status;
+    unsigned long long exit_code;
+    int exit_code_known;
+    const char *process_status;
+    int stdout_invalid, stderr_invalid;
+} cdx_execution_outcome;
+
+cdx_execution_outcome cdx_execute_program_call(const cdx_json *json, int arguments,
+                                                cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_adapter_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_process_query_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);

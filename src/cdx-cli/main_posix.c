@@ -282,7 +282,7 @@ static void dispatch(const char *line, size_t length, int *initialized, active_r
     } else if (string_node(&json, method, "initialize")) {
         cdx_json_output_init(&output);
         response_start(&output, &json, id);
-        cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed argv. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
+        cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed tools and literal argv. Include purpose with execute_program. After every program call, tell the user the program, purpose and observed outcome in a short sentence. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
         send_output(&output);
         cdx_json_output_free(&output);
         *initialized = 1;
@@ -382,6 +382,9 @@ done:
     return atomic_load(&output_failed) ? 1 : result;
 }
 
+#include "run_file.h"
+#include "receipts.h"
+
 static int run_request(const char *path, int upgrade) {
     FILE *file = fopen(path, "rb");
     char *data;
@@ -461,17 +464,22 @@ int main(int argc, char **argv) {
         else { (void)fputs("Unknown tool profile; expected full or local-code.\n", stderr); result = 2; }
     }
     else if (argc == 3 && !strcmp(argv[1], "--request")) result = run_request(argv[2], 0);
+    else if (argc >= 2 && !strcmp(argv[1], "--summarize-receipts")) result = summarize_receipts(argc - 2, argv + 2);
+    else if (argc == 3 && !strcmp(argv[1], "--run")) {
+        FILE *file = !strcmp(argv[2], "-") ? stdin : fopen(argv[2], "rb");
+        result = run_program_file(file, &request_cancel);
+    }
     else if (argc == 2 && !strcmp(argv[1], "--checkupgrade")) result = check_upgrade(NULL);
     else if (argc == 4 && !strcmp(argv[1], "--checkupgrade") && !strcmp(argv[2], "--install-root")) result = check_upgrade(argv[3]);
     else if (argc == 2 && !strcmp(argv[1], "--help")) {
-        static const char help[] = "Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --checkupgrade [--install-root absolute-directory] | --version\n";
+        static const char help[] = "Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --checkupgrade [--install-root absolute-directory] | --version\n";
         result = write_output(help, sizeof(help) - 1u) ? 0 : 1;
     }
     else if (argc == 2 && !strcmp(argv[1], "--version")) {
         static const char version[] = CDX_VERSION_TEXT "\n";
         result = write_output(version, sizeof(version) - 1u) ? 0 : 1;
     } else {
-        (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --version\n", stderr);
+        (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --version\n", stderr);
         result = 2;
     }
     /* stdout may share its open-file description with the invoking process. */

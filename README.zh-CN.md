@@ -1,5 +1,11 @@
 # Cordonix
 
+**常用命令可以直接选模板。** Git 查差异、查历史，.NET 构建、测试，Docker 查容器、查日志，以及 GitHub 查 PR、查 Issue，共 8 种。使用 `execute_program` 或 `cdx --run`，在 `template` 和 `args` 中任选一种。见[中文示例与实测结果](docs/first-call-reliability.zh-CN.md#八个命令模板)和[完整字段表](docs/mcp-tool-guide.md#command-templates)。
+
+项目功能和新增验收代码使用 C11。`cdx --summarize-receipts` 可直接汇总原始验收回执。每条输出流必须明确选择一种编码，支持严格 UTF-8、CP936 和 `gbk`（CP936 别名），同时检查进程状态和每路输出的解码结果。UTF-8 与 CP936 混合模式不受支持。
+
+**0.7.3 发布版**支持把与 MCP 相同的参数对象交给 `cdx --run arguments.json` 或 `cdx --run -`。每个参数单独传递。执行完成后，标准错误流显示程序、用途和结果，标准输出保留 JSON。已有日志可以按流、按页回查。详见[使用分析与路线图](docs/first-call-reliability.zh-CN.md)和[调用示例](docs/mcp-tool-guide.md#one-shot-execution)。已经运行的 0.7.2 客户端会继续使用原进程，安装新包并重新建立连接后才会采用新能力。
+
 0.7.1 提供原生 Windows 安装、稳定 MCP 启动和两阶段每日更新。安装及旧配置迁移见[安装说明](docs/install-update.md)，日常工具调用见[Windows 工作流迁移](docs/shell-free-workflows.md)。
 
 0.6.2 提供[单文档顺序批量编辑](docs/single-document-edit-batches.md)、显式 MCP 工具配置、
@@ -8,13 +14,13 @@
 任一步失败则整批回滚，默认只返回有界差异预览。旧单次编辑调用继续兼容，写盘仍需显式提交。
 构建、发行与本机更新的当前证据见 [HANDOFF.md](HANDOFF.md)。
 
-0.6.2 还包含带名称的 `read_files` 批量片段结果，以及 SSH/SCP 兼容入口。当前 MCP 共 39 个工具，`local-code` 提供 31 个工具。本机稳定入口已切换到 0.6.2，后续连接会从该入口启动。
+0.6.2 还包含带名称的 `read_files` 批量片段结果，以及 SSH/SCP 兼容入口。当前 MCP 共 39 个工具，`local-code` 提供 31 个工具。安装和使用状态详见 [HANDOFF](HANDOFF.md)。
 
 已发布并验收：[GitHub v0.6.2](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.2) / [Gitee v0.6.2](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.2)，发行源码为干净的 `00317be`。Windows/Linux 源码及标签 CI、GitHub 正式发布和 12 个 GitHub 附件通过核验，Gitee 的 12 个正式附件在标签工作流留下部分发布后完成补传并公开回读。本机稳定入口和新 MCP 进程已验证 0.6.2 版本及带名称的批量读取 schema。完整回执见 [HANDOFF.md](HANDOFF.md)。
 
 0.5.0 修复 MCP 重叠请求导致列目录报错的问题：同一连接的工具调用进入有界 FIFO，顺序执行，支持排队取消和明确的未执行诊断。详见[请求调度](docs/mcp-request-scheduling.md)。现有 0.4.1 连接在加载新版运行时之前，仍需逐个等待调用完成。
 
-0.5.0 新增运维工具 `vnc_screenshot`：给出远程 IP 和 PNG 保存路径即可截图，端口默认 `5900`。未提供密码时先尝试无密码访问；服务端要求认证时，复用当前用户的已存凭据，或弹出密码输入框。用户提供的密码只在认证成功后保存到 Windows 当前用户凭据管理器。详见 [VNC 截图](docs/native-vnc.md)。现有 35 个 MCP 工具，已有安装版连接需要重新加载包含此功能的运行时。
+0.5.0 新增运维工具 `vnc_screenshot`：给出远程 IP 和 PNG 保存路径即可截图，端口默认 `5900`。未提供密码时先尝试无密码访问；服务端要求认证时，复用当前用户的已存凭据，或弹出密码输入框。用户提供的密码只在认证成功后保存到 Windows 当前用户凭据管理器。详见 [VNC 截图](docs/native-vnc.md)。0.5.0 当时提供 35 个 MCP 工具。
 
 0.4.1 已提供每日首次启动时独立运行的 `cdx --checkupgrade` 后台实例，主程序继续运行；该实例只检查并下载校验后的包，下一次稳定入口调用时安装替换、删除旧版本目录，并通过 stderr 通知当前智能体。GitHub 优先、Gitee 回退，保留显式关闭的选择并记录结果。Windows/Linux 打包门禁实际验证检查、下载和下一次安装两个阶段。旧安装需要维护方迁移一次启动器，Linux 稳定入口为 `launch.sh`。详见[安装与自动更新](docs/install-update.md)。
 
@@ -45,7 +51,7 @@ WinGet 发行正在以 `IoTSharp.Cordonix` 提交收录；安装边界、入库�
 
 已发布并验收：[GitHub v0.4.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.4.1) / [Gitee v0.4.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.4.1)，干净发行源码为 `d8a67cf`。本版增加每日后台更新检查、完善全部 MCP 工具说明，并准确指出 `create_file` 的错误参数。两站 12 个附件逐项哈希一致，原始压缩包验签通过、篡改副本均被拒绝。改动和升级方法见[发行说明](docs/release-notes.md)，验收回执见 [HANDOFF.md](HANDOFF.md)；下面保留 0.3.1 的上一版验收基线。
 
-全部 34 个 MCP 工具及其 244 个命名参数定义均提供使用说明。[工具指南](docs/mcp-tool-guide.md)覆盖工具选择、默认值、条件参数和内存／磁盘边界；真实 MCP 测试在发布前检查说明是否完整。
+当前 39 个 MCP 工具及其命名参数均提供使用说明。[工具指南](docs/mcp-tool-guide.md)覆盖工具选择、默认值、条件参数和内存／磁盘边界；真实 MCP 测试在发布前检查说明是否完整。
 
 已验收发行版：[GitHub v0.3.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.3.1) / [Gitee v0.3.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.3.1)，干净发行源码为 `0c50aab`。两端 12 个上传附件的 SHA-256 完全一致，四份原始压缩包通过精确标签 OIDC 验签，四份篡改副本均被拒绝。下载的 Windows/Linux 程序均提供全部 34 个 MCP 工具，分别通过 165/166 项真实协议检查及补丁回归。本次证据见 [HANDOFF.md](HANDOFF.md)；安装版客户端采用单独验收，v0.3.0/v0.2.0 附件保持不变。WinGet 收录仍需通过微软的独立验证和审核。
 

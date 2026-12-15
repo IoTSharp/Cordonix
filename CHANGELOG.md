@@ -1,6 +1,15 @@
 # Cordonix Changelog
 
-## Unreleased
+## 0.7.3 - 2026-12-15
+
+- Added eight native command templates for external Git, dotnet, Docker and GitHub CLI programs. Native C11 first-attempt tests exercise a private Git fixture.
+- Added strict single-encoding output decoding for UTF-8, CP936 and the `gbk` alias, independent stream status, primary failure classification and a native `--summarize-receipts` command. UTF-8 and CP936 mixed decoding is rejected.
+- Added bounded ordered `execute_program` batches with full pre-validation, shared deadline, per-step results and `not_run` entries after the first failure.
+
+- Added `cdx --run arguments.json` and `cdx --run -` for one `execute_program` arguments object. A short action and outcome go to stderr. Stdout carries the original operation JSON.
+- Pointed execution and batch-read validation errors at the offending field or zero-based item. Execution validation failures identify an unstarted child.
+- Added Docker and Compose action labels, filled ten missing tool summaries and corrected workspace read modes. MCP guidance asks for a visible report after each program.
+- Added line-boundary paging to `diagnostic_view` and direct UTF-8 stdout or stderr readback from existing CDX-CAPTURE-1 logs. Diagnostic text fields keep complete UTF-8 characters.
 
 ## 0.7.2 - 2026-12-01
 

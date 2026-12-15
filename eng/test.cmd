@@ -4,6 +4,8 @@ if not "%~1"=="" set "CDX_RG=%~1"
 cd /d "%~dp0.."
 call eng\msvc-env.cmd
 if errorlevel 1 exit /b %errorlevel%
+for %%G in (git.exe) do set "CDX_GIT=%%~$PATH:G"
+if not defined CDX_GIT exit /b 1
 if not defined CDX_VERSION set "CDX_VERSION=0.1.0-dev"
 set "CDX_VERSION_DEFINE=/DCDX_VERSION=\"%CDX_VERSION%\""
 call eng\build.cmd

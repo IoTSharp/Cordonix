@@ -1,4 +1,5 @@
 #include "cdx/presentation.h"
+#include "execution_templates.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -55,16 +56,6 @@ static void short_path(char *output, size_t capacity, const char *path, unsigned
     short_text(output, capacity, path + begin, end - begin);
 }
 
-static int named(const char *program, const char *name) {
-    size_t i, length = strlen(name);
-    for (i = 0; i < length && i < 64u; ++i) {
-        unsigned char value = (unsigned char)program[i];
-        if (value >= 'A' && value <= 'Z') value = (unsigned char)(value + ('a' - 'A'));
-        if (value != (unsigned char)name[i]) return 0;
-    }
-    return i == length && (!program[i] || !strcmp(program + i, ".exe") || !strcmp(program + i, ".EXE"));
-}
-
 static const char *git_command(const cdx_json *json, int node, char *context, size_t capacity) {
     unsigned count;
     for (count = 0; node >= 0 && count < 32u; ++count) {
@@ -104,17 +95,29 @@ static const char *command_action(const char *command, int dotnet) {
     return "运行程序";
 }
 
-static int github_repo(const char *value, size_t length) {
+static const char *docker_action(const cdx_json *json, int first) {
+    static const struct { const char *command, *action; } actions[] = {
+        {"exec", "在容器内执行命令"}, {"ps", "列出容器"}, {"run", "创建并运行容器"},
+        {"build", "构建镜像"}, {"inspect", "查看 Docker 对象详情"}, {"logs", "查看容器日志"},
+        {"pull", "拉取镜像"}, {"push", "推送镜像"}, {"images", "列出镜像"},
+        {"cp", "在容器与本机之间复制文件"}, {"stop", "停止容器"}, {"start", "启动容器"},
+        {"create", "创建容器"}, {"image", "管理 Docker 镜像"}, {"buildx", "运行 Docker Buildx"},
+        {"restart", "重启容器"}, {"rm", "删除容器"}, {"version", "查询 Docker 版本"}
+    };
+    const char *command = arg_text(json, first);
     size_t i;
-    int slash = 0;
-    if (length < 3 || length > 140) return 0;
-    for (i = 0; i < length; ++i) {
-        char ch = value[i];
-        if (ch == '/' && !slash && i > 0 && i + 1 < length) slash = 1;
-        else if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                   (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')) return 0;
+    if (!strcmp(command, "compose")) {
+        const char *verb = arg_text(json, json->nodes[first].next);
+        if (!strcmp(verb, "ps")) return "列出 Compose 容器";
+        if (!strcmp(verb, "logs")) return "查看 Compose 服务日志";
+        if (!strcmp(verb, "exec")) return "在 Compose 服务内执行命令";
+        if (!strcmp(verb, "up")) return "创建并启动 Compose 服务";
+        if (!strcmp(verb, "down")) return "停止并移除 Compose 服务";
+        return "运行 Docker Compose";
     }
-    return slash;
+    for (i = 0; i < sizeof(actions) / sizeof(actions[0]); ++i)
+        if (!strcmp(command, actions[i].command)) return actions[i].action;
+    return "运行 Docker CLI";
 }
 
 static const char *github_issue_or_pr(const cdx_json *json, int node, int pr, char *target, size_t capacity) {
@@ -212,18 +215,83 @@ static const char *github_api(const cdx_json *json, int node, char *target, size
     return "调用 GitHub REST API";
 }
 
+static const char *template_summary(const cdx_json *json, int object, char *target, size_t capacity) {
+    const cdx_execution_template *spec = execution_template(text_arg(json, object, "kind"));
+    const char *value;
+    if (!spec) return "检查执行模板";
+    switch (spec->id) {
+    case GIT_DIFF:
+    case GIT_LOG: {
+        int node = first_arg(json, object, "files");
+        char path[96], suffix[32] = "";
+        unsigned count;
+        short_path(path, sizeof(path), arg_text(json, node), 2);
+        for (count = 0; node >= 0 && count < 32u; ++count) node = json->nodes[node].next;
+        if (count > 1u) (void)snprintf(suffix, sizeof(suffix), " 等 %u%s 项", count, node >= 0 ? "+" : "");
+        if (spec->id == GIT_DIFF) {
+            int staged = cdx_json_get(json, object, "staged");
+            (void)snprintf(target, capacity, "%s%s", path, suffix);
+            if (staged >= 0 && json->nodes[staged].type == CDX_JSON_BOOL && json->nodes[staged].boolean)
+                return "查看已暂存差异";
+        } else (void)snprintf(target, capacity, "%s%s%s最近 %u 条", path, suffix, *path ? " · " : "",
+                              number_arg(json, object, "limit", 10));
+        break;
+    }
+    case DOTNET_BUILD:
+    case DOTNET_TEST:
+        short_path(target, capacity, text_arg(json, object, "project"), 2);
+        break;
+    case DOCKER_LOGS: {
+        char name[96];
+        value = text_arg(json, object, "container");
+        short_text(name, sizeof(name), value, strlen(value));
+        (void)snprintf(target, capacity, "%s%s末尾 %u 行", name, *name ? " · " : "",
+                       number_arg(json, object, "tail", 100));
+        break;
+    }
+    case GH_PR_VIEW:
+    case GH_ISSUE_VIEW:
+        value = text_arg(json, object, "repo");
+        if (github_repo(value, strlen(value))) {
+            unsigned number = number_arg(json, object, "number", 0);
+            if (number) (void)snprintf(target, capacity, "%s #%u", value, number);
+        }
+        break;
+    case DOCKER_PS: break;
+    }
+    return spec->action;
+}
+
 static void program_summary(const cdx_json *json, int arguments, char *summary) {
     char program[72], context[96], target[160] = "", purpose[96];
     int first = first_arg(json, arguments, "args"), node = first;
+    int object = cdx_json_get(json, arguments, "template");
     const char *arg = arg_text(json, first), *action = "运行程序";
     const char *reason = text_arg(json, arguments, "purpose");
     unsigned count;
+    if (cdx_json_get(json, arguments, "steps") >= 0) {
+        char order[400] = "";
+        node = first_arg(json, arguments, "steps");
+        for (count = 0; node >= 0 && count < 8u; ++count, node = json->nodes[node].next) {
+            char name[44];
+            size_t used = strlen(order);
+            short_path(name, sizeof(name), text_arg(json, node, "program"), 1);
+            (void)snprintf(order + used, sizeof(order) - used, "%s%s", count ? " → " : "", *name ? name : "未指定程序");
+        }
+        if (!count || node >= 0)
+            (void)snprintf(summary, CDX_CALL_SUMMARY_BYTES, "顺序执行需要 1 至 8 步");
+        else
+            (void)snprintf(summary, CDX_CALL_SUMMARY_BYTES, "顺序执行 %u 步 · %s", count, order);
+        return;
+    }
     short_path(program, sizeof(program), text_arg(json, arguments, "program"), 1);
     short_path(context, sizeof(context), text_arg(json, arguments, "cwd"), 1);
-    if (!strcmp(arg, "--version")) action = "查询程序版本";
+    if (object >= 0) action = template_summary(json, object, target, sizeof(target));
+    else if (!strcmp(arg, "--version")) action = "查询程序版本";
     else if (!strcmp(arg, "--help") || !strcmp(arg, "-h") || !strcmp(arg, "/?")) action = "查看程序帮助";
     else if (named(program, "git")) action = command_action(git_command(json, first, context, sizeof(context)), 0);
     else if (named(program, "dotnet")) action = command_action(arg, 1);
+    else if (named(program, "docker")) action = docker_action(json, first);
     else if (named(program, "gh")) {
         node = first >= 0 ? json->nodes[first].next : -1;
         if (!strcmp(arg, "issue") || !strcmp(arg, "pr"))
@@ -262,12 +330,42 @@ static void program_summary(const cdx_json *json, int arguments, char *summary) 
         *target ? " · " : "", target, *context ? " · " : "", context, *purpose ? " · 用途：" : "", purpose);
 }
 
+static const char *request_action(const char *operation, const cdx_json *json, int arguments) {
+    static const struct { const char *tool, *verb, *label; } actions[] = {
+        {"network", "connect", "检查网络连接"}, {"network", "exchange", "交换网络数据"},
+        {"network", "publish", "发布 MQTT 消息"}, {"network", NULL, "执行网络操作"},
+        {"serial", "list", "列出串口"}, {"serial", "diagnose", "诊断串口"},
+        {"serial", "exchange", "交换串口数据"}, {"serial", NULL, "执行串口操作"},
+        {"sftp", "stat", "查询 SFTP 文件元数据"}, {"sftp", "read", "读取 SFTP 文件"},
+        {"sftp", "write", "写入 SFTP 文件"}, {"sftp", NULL, "执行 SFTP 操作"},
+        {"project_facts", "upsert", "更新项目事实"}, {"project_facts", "revoke", "撤销项目事实"},
+        {"project_facts", "render", "查看项目事实"}, {"project_facts", "fingerprint", "生成失败指纹"},
+        {"project_facts", "reset", "重置项目事实"}, {"project_facts", NULL, "管理项目事实"},
+        {"phone", NULL, "操作蓝牙手机"}, {"failure_loop", NULL, "检查重复失败"},
+        {"current_time", NULL, "查询当前时间"}
+    };
+    int node = cdx_json_get(json, arguments, "action");
+    const char *verb = arg_text(json, node);
+    size_t i;
+    if (node < 0) {
+        if (!strcmp(operation, "network")) verb = "connect";
+        else if (!strcmp(operation, "serial")) verb = "list";
+        else if (!strcmp(operation, "sftp")) verb = "stat";
+    }
+    for (i = 0; i < sizeof(actions) / sizeof(actions[0]); ++i)
+        if (!strcmp(operation, actions[i].tool) && (!actions[i].verb || !strcmp(verb, actions[i].verb)))
+            return actions[i].label;
+    return NULL;
+}
+
 void cdx_summarize_call(const char *operation, const cdx_json *json, int arguments,
                         char summary[CDX_CALL_SUMMARY_BYTES]) {
     char target[192], range[96] = "", fallback[80];
     const char *action;
     unsigned first, count;
     if (!strcmp(operation, "execute_program")) { program_summary(json, arguments, summary); return; }
+    action = request_action(operation, json, arguments);
+    if (action) { (void)snprintf(summary, CDX_CALL_SUMMARY_BYTES, "%s", action); return; }
     short_text(fallback, sizeof(fallback), operation, strlen(operation)); action = fallback;
     short_path(target, sizeof(target), text_arg(json, arguments, "path"), 2);
     if (!strcmp(operation, "read_file") || !strcmp(operation, "workspace_read")) {
@@ -277,13 +375,37 @@ void cdx_summarize_call(const char *operation, const cdx_json *json, int argumen
         count = number_arg(json, arguments, "line_count", 200);
         if (raw >= 0 && json->nodes[raw].type == CDX_JSON_BOOL && json->nodes[raw].boolean) (void)snprintf(range, sizeof(range), " · 全文");
         else if (cdx_json_get(json, arguments, "tail_lines") >= 0) (void)snprintf(range, sizeof(range), " · 末尾 %u 行", number_arg(json, arguments, "tail_lines", 0));
-        else if (!strcmp(operation, "workspace_read") && cdx_json_get(json, arguments, "start_line") < 0 && cdx_json_get(json, arguments, "line_count") < 0)
+        else if (!strcmp(operation, "workspace_read") && raw < 0 && cdx_json_get(json, arguments, "max_bytes") < 0 &&
+                 cdx_json_get(json, arguments, "start_line") < 0 && cdx_json_get(json, arguments, "line_count") < 0)
             (void)snprintf(range, sizeof(range), " · UTF-8 字节 %u 起，最多 %u 字节", number_arg(json, arguments, "offset", 0), number_arg(json, arguments, "limit", 32768));
         else (void)snprintf(range, sizeof(range), " · 第 %u～%u 行", first, first + (count ? count - 1u : 0u));
+    } else if (!strcmp(operation, "read_files")) {
+        int file = first_arg(json, arguments, "files"), node = file;
+        for (count = 0; node >= 0 && count < 32u; ++count) node = json->nodes[node].next;
+        short_path(target, sizeof(target), text_arg(json, file, "path"), 2);
+        (void)snprintf(fallback, sizeof(fallback), "批量读取 %u%s 项", count, node >= 0 ? "+" : "");
+    } else if (!strcmp(operation, "http")) {
+        const char *method = cdx_json_get(json, arguments, "method") < 0 ? "GET" : text_arg(json, arguments, "method");
+        action = "发送 HTTP 请求";
+        target[0] = 0;
+        if (!strcmp(method, "GET") || !strcmp(method, "HEAD") || !strcmp(method, "POST") ||
+            !strcmp(method, "PUT") || !strcmp(method, "PATCH") || !strcmp(method, "DELETE") || !strcmp(method, "OPTIONS"))
+            (void)snprintf(target, sizeof(target), "%s", method);
+    } else if (!strcmp(operation, "diagnostic_view")) {
+        const char *stream = text_arg(json, arguments, "stream");
+        int captured = cdx_json_get(json, arguments, "capture_log_path") >= 0;
+        action = captured ? "解析执行日志" : "解析搜索与构建诊断";
+        target[0] = 0;
+        if (captured && (!strcmp(stream, "stdout") || !strcmp(stream, "stderr")))
+            (void)snprintf(target, sizeof(target), "%s", stream);
     } else if (!strcmp(operation, "list_directory")) action = "列出目录";
     else if (!strcmp(operation, "resolve_path")) action = "确认路径是否存在";
     else if (!strcmp(operation, "stat")) action = "查询文件元数据";
-    else if (!strcmp(operation, "find_program")) action = "发现可执行程序";
+    else if (!strcmp(operation, "find_program")) {
+        const char *name = text_arg(json, arguments, "name");
+        action = "发现可执行程序";
+        short_text(target, sizeof(target), name, strlen(name));
+    }
     else if (!strcmp(operation, "git_status")) { action = "查看 Git 仓库状态"; short_path(target, sizeof(target), text_arg(json, arguments, "cwd"), 1); }
     else if (!strcmp(operation, "search_text")) {
         char pattern[64];
