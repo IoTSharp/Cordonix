@@ -1,5 +1,33 @@
 # Handoff
 
+## v0.7.4 publication and local adoption (2026-12-15, Asia/Shanghai)
+
+Published from commit `666b77c299a44b44863ca563817ddfcc52572d42`. The tagged
+workflow [49459669113](https://github.com/IoTSharp/Cordonix/actions/runs/49459669113)
+passed the Windows and Linux C11 gates, portable package checks, SPDX checks,
+reproducibility checks, native installation checks and both Sigstore attestation
+steps. GitHub Release [v0.7.4](https://github.com/IoTSharp/Cordonix/releases/tag/v0.7.4)
+contains the twelve named build and attestation assets. The Windows ZIP SHA-256
+is `f61d99d660c3171a12ec8bc00706365b883504a559adca49103d54888a8e1b32`. The
+Linux archive SHA-256 is `e613938cb5374a21450e653e1c9494e398bcd9a4af4e130f3a85f4d88171cda2`.
+
+Gitee source mirroring passed, while its asset job timed out twice at the API
+request boundary. The existing Gitee release was completed with the verified
+GitHub archive and checksum files, then the missing Windows Sigstore bundle was
+uploaded through the credential-backed publisher. Public readback confirmed
+tag `v0.7.4`, target commit `666b77c299a44b44863ca563817ddfcc52572d42`, and
+the twelve formal assets on [Gitee](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.7.4).
+The two Gitee archives matched the GitHub hashes.
+
+The native updater prepared 0.7.4 from GitHub with the stored proxy and verified
+the SHA-256. The stable launcher applied it from 0.7.2, and
+`C:\Users\mysti\AppData\Local\Cordonix\current.json` now points to the 0.7.4
+archive. A fresh stable MCP process returned version 0.7.4, build revision
+`666b77c299a44b44863ca563817ddfcc52572d42`, `build_dirty=false`, 39 tools, and
+a completed two-step `execute_program` result with `count=2`, `attempted=2` and
+zero `not_run` steps. Existing 0.7.2 MCP processes were left running and were
+not terminated by this task.
+
 ## Release candidate 0.7.4 (2026-12-15, Asia/Shanghai)
 
 The [v0.7.3 run](https://github.com/IoTSharp/Cordonix/actions/runs/49454303314) stopped before publication because the Linux package omitted the first-call guide. The tag remains on `280eeaa`. Both package inventories now include the guide. Batch validation checks the native program and working directory before any step runs. The CLI uses the batch outcome directly so NUL-separated output preserves a successful exit.
