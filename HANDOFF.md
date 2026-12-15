@@ -1,5 +1,9 @@
 # Handoff
 
+## Release candidate 0.7.4 (2026-12-15, Asia/Shanghai)
+
+The [v0.7.3 run](https://github.com/IoTSharp/Cordonix/actions/runs/49454303314) stopped before publication because the Linux package omitted the first-call guide. The tag remains on `280eeaa`. Both package inventories now include the guide. Batch validation checks the native program and working directory before any step runs. The CLI uses the batch outcome directly so NUL-separated output preserves a successful exit.
+
 ## Native execution reliability (2026-12-15, Asia/Shanghai)
 
 Local development based on `6d1a030`. See [eight supported templates](docs/mcp-tool-guide.md#command-templates)

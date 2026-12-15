@@ -4,7 +4,7 @@
 
 项目功能和新增验收代码使用 C11。`cdx --summarize-receipts` 可直接汇总原始验收回执。每条输出流必须明确选择一种编码，支持严格 UTF-8、CP936 和 `gbk`（CP936 别名），同时检查进程状态和每路输出的解码结果。UTF-8 与 CP936 混合模式不受支持。
 
-**0.7.3 发布版**支持把与 MCP 相同的参数对象交给 `cdx --run arguments.json` 或 `cdx --run -`。每个参数单独传递。执行完成后，标准错误流显示程序、用途和结果，标准输出保留 JSON。已有日志可以按流、按页回查。详见[使用分析与路线图](docs/first-call-reliability.zh-CN.md)和[调用示例](docs/mcp-tool-guide.md#one-shot-execution)。已经运行的 0.7.2 客户端会继续使用原进程，安装新包并重新建立连接后才会采用新能力。
+**0.7.4 发布版**支持把与 MCP 相同的参数对象交给 `cdx --run arguments.json` 或 `cdx --run -`。每个参数单独传递。执行完成后，标准错误流显示程序、用途和结果，标准输出保留 JSON。已有日志可以按流、按页回查。详见[使用分析与路线图](docs/first-call-reliability.zh-CN.md)和[调用示例](docs/mcp-tool-guide.md#one-shot-execution)。已经运行的 0.7.2 客户端会继续使用原进程，安装新包并重新建立连接后才会采用新能力。
 
 0.7.1 提供原生 Windows 安装、稳定 MCP 启动和两阶段每日更新。安装及旧配置迁移见[安装说明](docs/install-update.md)，日常工具调用见[Windows 工作流迁移](docs/shell-free-workflows.md)。
 

@@ -159,6 +159,15 @@ static DWORD cdx_validate_request(const cdx_exec_request *request) {
     return ERROR_SUCCESS;
 }
 
+int cdx_can_execute(const cdx_exec_request *request) {
+    wchar_t *command;
+    if (cdx_validate_request(request)) return 0;
+    command = cdx_win32_build_command(request);
+    if (!command) return 0;
+    free(command);
+    return 1;
+}
+
 static size_t cdx_environment_name_length(const wchar_t *entry) {
     const wchar_t *equals = wcschr(entry + (entry[0] == L'=' ? 1 : 0), L'=');
     return equals ? (size_t)(equals - entry) : wcslen(entry);

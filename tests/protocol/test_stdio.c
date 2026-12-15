@@ -2421,24 +2421,39 @@ static int cancel_second_step(wire_client *client, const char *args, const line_
 }
 
 static void execution_batch_cases(wire_client *client, const char *fixture) {
-    enum { ROOT, GIT, FIRST, LAST, PATHS };
-    static const struct { const char *label, *options, *status; unsigned timeout; } cases[] = {
-        {"ordered argv and template", "\"args\":[\"a,b\",\"q\\\"uote\",\"$()\",\"\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"}", "completed", 4000},
-        {"later argument index", "\"args\":[\"env\",4]", "validation_error", 4000},
-        {"no mixed decoder", "\"args\":[],\"output_encoding\":\"utf-8-cp936-lines\"", "validation_error", 4000},
-        {"no nested steps", "\"args\":[],\"steps\":[]", "validation_error", 4000},
-        {"aggregate byte budget", "\"args\":[],\"output_limit_bytes\":262144", "validation_error", 4000},
-        {"invalid working directory", NULL, "validation_error", 4000},
-        {"independent expected exits", "\"args\":[\"exit23\"]", "failed", 4000},
-        {"stop on undecodable output", "\"args\":[\"invalid-utf8\"]", "encoding_error", 4000},
-        {"shared timeout", "\"args\":[\"sleep\"]", "timed_out", 100},
-        {"shared timeout with cleanup", "\"args\":[\"sleep\"]", "timed_out", 600},
-        {"active cancellation", "\"args\":[\"sleep\"]", "cancelled", 4000}
+    enum { ROOT, GIT, FIRST, LAST, MISSING, PATHS };
+    enum input { NORMAL, TOP_ENCODING, MISSING_EXE, MISSING_CWD, RELATIVE_CWD };
+    static const struct { const char *label, *options, *status; unsigned timeout; enum input input; } cases[] = {
+        {"ordered argv, long UTF-8 purpose and template",
+         "\"args\":[\"a,b\",\"q\\\"uote\",\"$()\",\"\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},"
+         "\"purpose\":\"核对字面参数，检查逗号、空格、引号和空字符串是否完整传给子进程。"
+         "这一步需要保留完整输出，并确保长中文用途在摘要截断后仍能作为有效的字符串返回。"
+         "调用方应当可以从同一份结果中看到前一步的退出码、当前步骤的执行状态和后一步的模板参数。"
+         "如果输出包含中文或其他多字节字符，截断的位置必须落在字符边界。"
+         "程序执行一次即可，拿到结果后直接检查响应，不要为恢复原始字节再次运行。\"",
+         "completed", 4000, NORMAL},
+        {"later argument index", "\"args\":[\"env\",4]", "validation_error", 4000, NORMAL},
+        {"no mixed decoder", "\"args\":[],\"output_encoding\":\"utf-8-cp936-lines\"", "validation_error", 4000, NORMAL},
+        {"no batch-level mixed decoder", "\"args\":[\"streams\"]", "validation_error", 4000, TOP_ENCODING},
+        {"no nested steps", "\"args\":[],\"steps\":[]", "validation_error", 4000, NORMAL},
+        {"unknown step field", "\"args\":[],\"output_encodng\":\"utf-8\"", "validation_error", 4000, NORMAL},
+        {"step purpose type", "\"args\":[],\"purpose\":42", "validation_error", 4000, NORMAL},
+        {"step environment name", "\"args\":[],\"env\":{\"BAD=NAME\":\"value\"}", "validation_error", 4000, NORMAL},
+        {"aggregate byte budget", "\"args\":[],\"output_limit_bytes\":262144", "validation_error", 4000, NORMAL},
+        {"invalid working directory", "\"args\":[]", "validation_error", 4000, RELATIVE_CWD},
+        {"missing absolute executable", "\"args\":[]", "validation_error", 4000, MISSING_EXE},
+        {"missing absolute working directory", "\"args\":[]", "validation_error", 4000, MISSING_CWD},
+        {"independent expected exits", "\"args\":[\"exit23\"]", "failed", 4000, NORMAL},
+        {"stop on undecodable output", "\"args\":[\"invalid-utf8\"]", "encoding_error", 4000, NORMAL},
+        {"child timeout", "\"args\":[\"sleep\"],\"timeout_ms\":100", "timed_out", 4000, NORMAL},
+        {"shared timeout with cleanup", "\"args\":[\"sleep\"],\"timeout_ms\":4000", "timed_out", 600, NORMAL},
+        {"active cancellation", "\"args\":[\"sleep\"]", "cancelled", 4000, NORMAL}
     };
     size_t i;
     line_fixture *paths = (line_fixture *)calloc(PATHS, sizeof(*paths));
     if (!paths) { record("MCP batch fixture allocation", 0); return; }
     if (!filesystem_root(&paths[ROOT]) || !template_fixture(&paths[GIT], &paths[ROOT], "git") ||
+        !filesystem_child(&paths[MISSING], &paths[ROOT], "missing.exe") || !fixture_absent(&paths[MISSING]) ||
         !filesystem_child(&paths[FIRST], &paths[ROOT], "first.capture") ||
         !filesystem_child(&paths[LAST], &paths[ROOT], "last.capture")) {
         record("MCP batch fixture setup", 0);
@@ -2449,17 +2464,18 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
         cdx_json data = {0};
         int valid, success = !strcmp(cases[i].status, "completed");
         const char *cwd = paths[ROOT].utf8_path;
+        const char *program = success ? paths[GIT].utf8_path : fixture;
+        const char *step_cwd = cwd;
+        if (cases[i].input == MISSING_EXE) program = paths[MISSING].utf8_path;
+        if (cases[i].input == MISSING_CWD) step_cwd = paths[MISSING].utf8_path;
+        if (cases[i].input == RELATIVE_CWD) step_cwd = "relative";
         cdx_json_output_init(&args);
         cdx_json_raw(&args, "{\"timeout_ms\":"); cdx_json_uint(&args, cases[i].timeout);
+        if (cases[i].input == TOP_ENCODING) cdx_json_raw(&args, ",\"output_encoding\":\"utf-8-cp936-lines\"");
         cdx_json_raw(&args, ",\"steps\":[");
         execution_step(&args, fixture, cwd, "\"args\":[\"exit23\"],\"expected_exit_codes\":[23],\"purpose\":\"验收退出码\"", &paths[FIRST]);
         cdx_json_raw(&args, ",");
-        if (cases[i].options) {
-            cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, success ? paths[GIT].utf8_path : fixture, strlen(success ? paths[GIT].utf8_path : fixture));
-            cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, cwd, strlen(cwd));
-            cdx_json_raw(&args, ","); cdx_json_raw(&args, cases[i].options);
-            cdx_json_raw(&args, "}");
-        } else execution_step(&args, fixture, "relative", "\"args\":[]", NULL);
+        execution_step(&args, program, step_cwd, cases[i].options, NULL);
         cdx_json_raw(&args, ",");
         execution_step(&args, paths[GIT].utf8_path, cwd,
             "\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},\"template\":{\"kind\":\"git_diff\",\"files\":[\"-a,b [x]\",\"ok.txt\"]}",
@@ -2490,8 +2506,13 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
                 summary >= 0 && data.nodes[summary].type == CDX_JSON_STRING && strstr(data.nodes[summary].string, "验收退出码") &&
                 string_is(&data, second, "status", cases[i].status) && cleaned >= 0 && data.nodes[cleaned].boolean &&
                 string_is(&data, last, "status", success ? "completed" : "not_run") && data.nodes[last].next < 0;
-            if (success) valid = valid && string_is(&data, second, "stdout", "a,b|q\"uote|$()|") &&
-                string_is(&data, last, "stdout", "--no-pager|--literal-pathspecs|diff|--|-a,b [x]|ok.txt");
+            if (success) {
+                int purpose = cdx_json_get(&data, second, "call_summary");
+                valid = valid && purpose >= 0 && data.nodes[purpose].type == CDX_JSON_STRING &&
+                    strstr(data.nodes[purpose].string, "核对字面参数") && strlen(data.nodes[purpose].string) < 512u &&
+                    string_is(&data, second, "stdout", "a,b|q\"uote|$()|") &&
+                    string_is(&data, last, "stdout", "--no-pager|--literal-pathspecs|diff|--|-a,b [x]|ok.txt");
+            }
             if (!strcmp(cases[i].status, "timed_out")) {
                 int elapsed = cdx_json_get(&data, second, "elapsed_ms");
                 valid = valid && elapsed >= 0 && data.nodes[elapsed].type == CDX_JSON_NUMBER && data.nodes[elapsed].number < 3000;

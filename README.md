@@ -9,7 +9,7 @@ or pass a literal argument array through MCP or
 the program, purpose and outcome to stderr. It keeps stdout as JSON.
 Inspect [saved diagnostics](docs/mcp-tool-guide.md#read-a-captured-diagnostic-page)
 without rerunning the child. See [current priorities](ROADMAP.md) and
-[validation status](HANDOFF.md). The 0.7.3 release contains these changes. Existing installed 0.7.2 clients continue using their current runtime until the new package is installed and the client reconnects.
+[validation status](HANDOFF.md). The 0.7.4 release contains these changes. Existing installed 0.7.2 clients continue using their current runtime until the new package is installed and the client reconnects.
 
 Windows installation, stable MCP startup and daily updates use the native
 `cdx.exe --install` and `cdx-launch.exe --launch --mcp` entry points in 0.7.1.

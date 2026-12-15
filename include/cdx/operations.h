@@ -8,6 +8,7 @@ typedef struct cdx_execution_outcome {
     unsigned long long exit_code;
     int exit_code_known;
     const char *process_status;
+    const char *failure_kind;
     int stdout_invalid, stderr_invalid;
 } cdx_execution_outcome;
 

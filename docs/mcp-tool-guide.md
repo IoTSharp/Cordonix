@@ -166,6 +166,10 @@ and return each completed result plus explicit `not_run` entries. The sum of
 step `output_limit_bytes` values, including defaults, is capped at 262144
 bytes. A step may use a command template, a literal argument array, a purpose,
 capture logging and one strict output encoding just like a one-shot call.
+The batch accepts only `steps` and `timeout_ms` at its root. Set `output_encoding`
+on each step. Each executable and working directory must exist before the batch
+starts. A later failure leaves earlier effects in place. Check the individual
+steps before deciding what to do next.
 
 ## Output encoding and process failures
 

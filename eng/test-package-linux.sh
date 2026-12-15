@@ -108,9 +108,10 @@ try:
     sbom = json.loads((extracted / 'sbom.spdx.json').read_text())
     require(manifest['format_version'] == 1 and manifest['version'] == version and manifest['target'] == 'linux-x64',
             'Invalid Linux package manifest')
-    require(len(manifest['files']) == 71 and
-            'docs/shell-free-workflows.md' in {item['path'] for item in manifest['files']},
-            'Expected 71 payload files including the Windows migration guide')
+    require(len(manifest['files']) == 72 and
+            'docs/shell-free-workflows.md' in {item['path'] for item in manifest['files']} and
+            'docs/first-call-reliability.zh-CN.md' in {item['path'] for item in manifest['files']},
+            'Expected 72 payload files including the Windows migration guide and first-call reliability guide')
     for record in manifest['files']:
         path = extracted / record['path']
         require(path.resolve().is_relative_to(extracted.resolve()) and path.is_file() and

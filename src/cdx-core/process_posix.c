@@ -146,6 +146,11 @@ static int validate_request(const cdx_exec_request *request, int *error_code) {
     return 1;
 }
 
+int cdx_can_execute(const cdx_exec_request *request) {
+    int error;
+    return validate_request(request, &error);
+}
+
 static int build_environment(const cdx_exec_request *request, uint64_t deadline, char ***environment, char **storage) {
     char **entries = NULL, *bytes = NULL;
     size_t used = 0, scanned = 0, count = 0, inherited, index;

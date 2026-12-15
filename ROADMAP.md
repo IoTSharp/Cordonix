@@ -3,7 +3,7 @@
 ## First-call reliability and visible execution (2026-12-15)
 
 This section sets the current order of work. Earlier sections retain their original
-release evidence. Version 0.7.3 is the release target for this batch. See the
+release evidence. Version 0.7.4 is the release target for this batch. See the
 [usage study, comparisons and acceptance criteria](docs/first-call-reliability.zh-CN.md).
 
 | Priority | Work | Status and next acceptance |
