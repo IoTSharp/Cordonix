@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added `tool_profile` and `advertised_tools` to MCP `tool_info` on Windows and Linux.
+- Shared tool registration and startup guidance across both platforms. Exposed read limits, execution batch budgets and search path checks in top-level tool descriptions for clients that simplify nested schemas.
+
 ## 0.7.6 - 2026-12-20
 
 - Removed the presentation-only `call_summary` property from expanded `execute_program` results and ordered batch step results.

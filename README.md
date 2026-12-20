@@ -79,11 +79,12 @@ Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releas
 
 The current source implements explicit `full` (default), `local-code` and `codex` MCP tool profiles,
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
-context-efficiency harness. Start the
-current binary with `cdx --mcp --tool-profile codex` to advertise 30 frequently used coding tools,
-or use `local-code` for the complete 31-tool local surface.
-Omitting the profile advertises all 39. Profiles affect discovery, while direct-call validation
-remains available. See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
+context-efficiency harness. Start `cdx --mcp --tool-profile full` for all 39 tools.
+Use `local-code` for 31 local tools or `codex` for 30 without `data_query`.
+On the current development build, compare the `tool_profile` and `advertised_tools`
+from MCP `tool_info` with the tools visible to the agent. Inspect the relevant
+signatures before calling them. Profiles control discovery only.
+See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
 [implementation and acceptance record](docs/context-efficiency-plan-2026-11-12.zh-CN.md) and
 [active roadmap](ROADMAP.md). Check each connection's actual tool list after an upgrade.
 
@@ -115,7 +116,7 @@ Cordonix is a development MVP. Windows has first-party Codex usage evidence; Lin
 |---|---|---|
 | Windows process core | 35 checks passed locally, including isolated child environments | Broader application and long-running workload coverage continues |
 | Encoding and memory document core | 36 core checks plus 25 integration/encoding edge checks passed locally | External tools read disk; they do not see uncommitted memory revisions |
-| CLI and MCP | 39 tools with default `full`, or 31 advertised with explicit `local-code`; full/summary execution projections and current integration checks are recorded in HANDOFF.md | Installed-client adoption, protocol migration and Codex UI rendering have separate gates |
+| CLI and MCP | `full` advertises 39 tools by default, `local-code` offers 31 and `codex` offers 30. See HANDOFF.md for the integration checks. | Installed-client adoption, protocol migration and Codex UI rendering have separate gates |
 | Native SSH client | Windows loopback protocol 27/27; repeated on an AddressSanitizer client; static libssh2 with CNG | Deployed bastions NOT_RUN; Linux SSH NOT_SUPPORTED; current backend excludes Ed25519 |
 | New text files | 20 native checks on each platform plus eight shared MCP checks | Existing paths are never overwritten and parent directories must exist |
 | Linux | Earlier CI evidence includes 276 checks with full Git/rg adapters; the October 31 WSL rerun passed 102 MCP checks and 17/17 Git adapter checks while marking rg `NOT_RUN` because native rg is absent | Model-backed Linux Codex calls still need authentication. Other distributions and longer soak are separate |
@@ -162,7 +163,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 
 | Tool | Purpose |
 |---|---|
-| `tool_info` | Version, platform and document-load/commit counters |
+| `tool_info` | Version, platform, document counters and the MCP server's active profile and advertised tool names |
 | `current_time` | Read the native realtime clock as ISO 8601 with a fixed UTC offset (default `+08:00`), without PowerShell or another shell |
 | `ssh` | Native C SSH direct, direct-tcpip jump and configurable interactive bastion execution; Windows CNG backend |
 | `http` | Native HTTP/HTTPS requests with WinHTTP, typed headers/body/proxy and bounded asynchronous cancellation |

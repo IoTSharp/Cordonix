@@ -24,6 +24,7 @@ typedef struct active_request {
     atomic_int cancel, done;
     int running, params, id;
     unsigned long long started_ms;
+    const cdx_tool_catalog *catalog;
     cdx_json json;
     cdx_json_output reply;
 } active_request;
@@ -87,21 +88,6 @@ static int string_node(const cdx_json *json, int node, const char *value) {
     return node >= 0 && json->nodes[node].type == CDX_JSON_STRING && !strcmp(json->nodes[node].string, value);
 }
 
-static int supported_tool(const char *name) {
-    static const char *const names[] = {
-        "current_time", "create_directory", "ssh", "phone", "query_processes", "search_text", "git_status",
-        "create_file", "tool_info", "execute_program", "workspace_open", "list_directory",
-        "resolve_path", "verify_encoding", "read_file", "workspace_read", "workspace_edit",
-        "workspace_commit", "workspace_convert_encoding", "workspace_status", "workspace_search",
-        "workspace_close", "sftp", "http", "serial", "network", "read_files", "screenshot", "vnc_screenshot",
-        "data_query", "find_files", "find_program", "hash_file", "copy_file", "move_file", "stat",
-        "project_facts", "failure_loop", "diagnostic_view"
-    };
-    size_t i;
-    if (!name) return 0;
-    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) if (!strcmp(name, names[i])) return 1;
-    return 0;
-}
 
 static int asynchronous_tool(const char *name) {
     return name && (!strcmp(name, "execute_program") || !strcmp(name, "search_text") ||
@@ -140,7 +126,7 @@ static void build_rpc_error(cdx_json_output *output, const cdx_json *json, int i
     cdx_json_raw(output, "}}");
 }
 
-static void tool_response(const cdx_json *json, int params, int id, cdx_cancel_handle cancellation, cdx_json_output *reply) {
+static void tool_response(const cdx_json *json, int params, int id, cdx_cancel_handle cancellation, const cdx_tool_catalog *catalog, cdx_json_output *reply) {
     int name, arguments;
     cdx_json_output data, output;
     cdx_json parsed;
@@ -157,7 +143,7 @@ static void tool_response(const cdx_json *json, int params, int id, cdx_cancel_h
         build_rpc_error(&output, json, id, -32602, "Tool name must be a string");
         goto done;
     }
-    if (!supported_tool(json->nodes[name].string)) {
+    if (!cdx_tool_supported(json->nodes[name].string)) {
         build_rpc_error(&output, json, id, -32602, "Unknown tool");
         goto done;
     }
@@ -171,7 +157,7 @@ static void tool_response(const cdx_json *json, int params, int id, cdx_cancel_h
     if (cdx_summary_progress(json, params, summary, &output)) {
         send_output(&output); cdx_json_output_free(&output); cdx_json_output_init(&output);
     }
-    cdx_call(json->nodes[name].string, json, arguments, cancellation, &data);
+    cdx_call_with_catalog(json->nodes[name].string, json, arguments, cancellation, &data, catalog);
     memset(&parsed, 0, sizeof(parsed));
     if (!data.failed && data.data && cdx_json_parse(&parsed, data.data, data.size)) {
         status_node = cdx_json_get(&parsed, 0, "status");
@@ -199,7 +185,7 @@ done:
 
 static void *execution_worker(void *context) {
     active_request *active = (active_request *)context;
-    tool_response(&active->json, active->params, active->id, &active->cancel, &active->reply);
+    tool_response(&active->json, active->params, active->id, &active->cancel, active->catalog, &active->reply);
     atomic_store(&active->done, 1);
     return NULL;
 }
@@ -229,7 +215,7 @@ static void reject_pending(const cdx_mcp_request *request, const active_request 
     send_output(&output); cdx_json_output_free(&output);
 }
 
-static void run_pending(cdx_mcp_queue *queue, active_request *active, unsigned long long deadline) {
+static void run_pending(cdx_mcp_queue *queue, active_request *active, unsigned long long deadline, const cdx_tool_catalog *catalog) {
     unsigned iteration;
     for (iteration = 0; iteration < CDX_MCP_QUEUE_CAPACITY && queue->count && monotonic_ms() < deadline &&
          !interrupted && !atomic_load(&output_failed); ++iteration) {
@@ -243,11 +229,12 @@ static void run_pending(cdx_mcp_queue *queue, active_request *active, unsigned l
         cdx_mcp_queue_remove(queue, 0, &request);
         if (asynchronous_tool(request.json.nodes[cdx_json_get(&request.json, request.params, "name")].string)) {
             active->json = request.json; active->id = request.id; active->params = request.params;
+            active->catalog = catalog;
             active->started_ms = monotonic_ms();
             atomic_store(&active->cancel, 0); atomic_store(&active->done, 0);
             if (!pthread_create(&active->thread, NULL, execution_worker, active)) { active->running = 1; return; }
             rpc_error(&request.json, request.id, -32603, "Cannot start execution worker");
-        } else tool_response(&request.json, request.params, request.id, NULL, NULL);
+        } else tool_response(&request.json, request.params, request.id, NULL, catalog, NULL);
         cdx_json_free(&request.json);
     }
 }
@@ -282,7 +269,7 @@ static void dispatch(const char *line, size_t length, int *initialized, active_r
     } else if (string_node(&json, method, "initialize")) {
         cdx_json_output_init(&output);
         response_start(&output, &json, id);
-        cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed tools and literal argv. Include purpose with execute_program. After every program call, tell the user the program, purpose and observed outcome in a short sentence. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
+        cdx_mcp_initialize_result(&output, profile);
         send_output(&output);
         cdx_json_output_free(&output);
         *initialized = 1;
@@ -311,7 +298,7 @@ static void dispatch(const char *line, size_t length, int *initialized, active_r
             tool_arguments = cdx_json_get(&json, params, "arguments");
             if (tool_name < 0 || json.nodes[tool_name].type != CDX_JSON_STRING)
                 rpc_error(&json, id, -32602, "Tool name must be a string");
-            else if (!supported_tool(json.nodes[tool_name].string))
+            else if (!cdx_tool_supported(json.nodes[tool_name].string))
                 rpc_error(&json, id, -32602, "Unknown tool");
             else if (tool_arguments >= 0 && json.nodes[tool_arguments].type != CDX_JSON_OBJECT)
                 rpc_error(&json, id, -32602, "Tool arguments must be an object");
@@ -334,6 +321,7 @@ static int run_mcp(cdx_tool_profile profile) {
     size_t length = 0;
     char *line = (char *)malloc(INPUT_LIMIT + 1u);
     int initialized = 0, result = 0;
+    const cdx_tool_catalog catalog = cdx_tool_profile_catalog(profile);
     memset(&active, 0, sizeof(active));
     memset(&queue, 0, sizeof(queue));
     atomic_init(&active.cancel, 0);
@@ -349,7 +337,7 @@ static int run_mcp(cdx_tool_profile profile) {
         (void)finish_active(&active, 0);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0 || (input.revents & (POLLERR | POLLNVAL))) { result = 1; break; }
-        if (!(input.revents & (POLLIN | POLLHUP))) { run_pending(&queue, &active, deadline); continue; }
+        if (!(input.revents & (POLLIN | POLLHUP))) { run_pending(&queue, &active, deadline, &catalog); continue; }
         received = read(STDIN_FILENO, chunk, sizeof(chunk));
         if (received < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         if (received <= 0) {
@@ -360,7 +348,7 @@ static int run_mcp(cdx_tool_profile profile) {
              !interrupted && !atomic_load(&output_failed); ++i) {
             if (chunk[i] == '\n') {
                 dispatch(line, length, &initialized, &active, &queue, profile); length = 0; ++messages;
-                run_pending(&queue, &active, deadline);
+                run_pending(&queue, &active, deadline, &catalog);
             }
             else if (length == INPUT_LIMIT) { result = 2; goto done; }
             else line[length++] = chunk[i];

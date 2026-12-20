@@ -137,7 +137,7 @@ workspace_open -> workspace_read / workspace_search
 
 | 工具 | 用途 |
 |---|---|
-| `tool_info` | 查询版本、平台及文档加载/提交计数 |
+| `tool_info` | 查询版本、平台及文档计数。开发版 MCP 同时返回 `tool_profile` 和 `advertised_tools`，供调用方与实际可见工具核对 |
 | `current_time` | 通过原生实时钟返回带固定 UTC 偏移的 ISO 8601 当前时间，默认 `+08:00`，不启动 PowerShell 或其他 Shell |
 | `ssh` | 内置纯 C SSH 客户端：按 IP 直连、SSH 通道跳板、可配置的交互式跳板；当前为 Windows CNG 后端 |
 | `http` | WinHTTP 原生 HTTP/HTTPS 请求，支持头、正文、代理、有界输出和取消 |

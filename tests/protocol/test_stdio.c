@@ -2995,6 +2995,30 @@ cleanup:
     }
 }
 
+enum { FULL_PROFILE_TOOLS = 39 };
+
+static int advertised_tools_match(const cdx_json *info, const cdx_json *list, int tools, int pilot) {
+    int names = cdx_json_get(info, 0, "advertised_tools"), item;
+    unsigned count = 0, limit = pilot ? 1u : FULL_PROFILE_TOOLS;
+    int matched[FULL_PROFILE_TOOLS] = {0};
+    if (!string_is(info, 0, "status", "ok") || !string_is(info, 0, "tool_profile", "full") ||
+        names < 0 || info->nodes[names].type != CDX_JSON_ARRAY ||
+        tools < 0 || list->nodes[tools].type != CDX_JSON_ARRAY) return 0;
+    for (item = info->nodes[names].first; item >= 0 && count < limit && GetTickCount64() < deadline;
+         item = info->nodes[item].next, ++count) {
+        unsigned i = 0;
+        int tool;
+        if (info->nodes[item].type != CDX_JSON_STRING || !*info->nodes[item].string) return 0;
+        for (tool = list->nodes[tools].first; tool >= 0 && i < FULL_PROFILE_TOOLS && GetTickCount64() < deadline;
+             tool = list->nodes[tool].next, ++i) {
+            if (string_is(list, tool, "name", info->nodes[item].string)) break;
+        }
+        if (tool < 0 || i >= FULL_PROFILE_TOOLS || GetTickCount64() >= deadline || matched[i]) return 0;
+        matched[i] = 1;
+    }
+    return count == limit && (pilot || item < 0);
+}
+
 static int wire_suite(const char *program, const char *fixture, int pilot) {
     wire_client client;
     cdx_json response, data;
@@ -3026,34 +3050,56 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
 #endif
     if (!wire_start(&client, program)) { record("MCP server starts", 0); wire_stop(&client); return 1; }
     valid = wire_send(&client, initialize, sizeof(initialize) - 1) && wire_read(&client, &response);
-    record("MCP initialize", valid && cdx_json_get(&response, 0, "result") >= 0); cdx_json_free(&response);
+    node = valid ? cdx_json_get(&response, 0, "result") : -1;
+    record("MCP initialize", node >= 0);
+    node = cdx_json_get(&response, node, "instructions");
+    record("MCP instructions identify file, Git and program tools", node >= 0 &&
+        response.nodes[node].type == CDX_JSON_STRING && strstr(response.nodes[node].string, "read_files") &&
+        strstr(response.nodes[node].string, "git_status") && strstr(response.nodes[node].string, "execute_program"));
+    cdx_json_free(&response);
     valid = wire_send(&client, list, sizeof(list) - 1) && wire_read(&client, &response);
     node = valid ? cdx_json_get(&response, cdx_json_get(&response, 0, "result"), "tools") : -1;
     record("MCP tools list", node >= 0 && response.nodes[node].type == CDX_JSON_ARRAY);
+    valid = tool_call(&client, "tool_info", "{}", 3, &data);
+    record(pilot ? "MCP full profile advertises a listed tool" : "MCP full profile advertises each listed tool exactly once",
+        valid && advertised_tools_match(&data, &response, node, pilot));
+    cdx_json_free(&data);
     {
         int tool = node >= 0 ? response.nodes[node].first : -1;
         unsigned count = 0;
         unsigned tool_limit = pilot ? 1u : 64u;
         int titles_valid = 1, schemas_valid = 1, execution_title = 0, stat_title = 0, discovery_title = 0, current_time_title = 0;
+        int execution_help = 0, read_help = 0, search_help = 0;
         for (; tool >= 0 && count < tool_limit && GetTickCount64() < deadline; tool = response.nodes[tool].next, ++count) {
             int title = cdx_json_get(&response, tool, "title");
             int description = cdx_json_get(&response, tool, "description");
             int schema = cdx_json_get(&response, tool, "inputSchema");
+            const char *help = description >= 0 && response.nodes[description].type == CDX_JSON_STRING
+                ? response.nodes[description].string : "";
             unsigned remaining = 1024;
             if (title < 0 || response.nodes[title].type != CDX_JSON_STRING || !*response.nodes[title].string) titles_valid = 0;
-            if (description < 0 || response.nodes[description].type != CDX_JSON_STRING || !*response.nodes[description].string ||
-                !schema_documented(&response, schema, 0, &remaining)) schemas_valid = 0;
-            if (string_is(&response, tool, "name", "execute_program")) execution_title = string_is(&response, tool, "title", "执行本地程序");
-            if (string_is(&response, tool, "name", "execute_program"))
+            if (!*help || !schema_documented(&response, schema, 0, &remaining)) schemas_valid = 0;
+            if (string_is(&response, tool, "name", "execute_program")) {
+                execution_title = string_is(&response, tool, "title", "执行本地程序");
+                execution_help = strstr(help, "1..8") && strstr(help, "262144") && strstr(help, "32768") &&
+                    strstr(help, "steps") && strstr(help, "timeout_ms");
                 record("MCP single and sequential execution expose eight templates and strict output encodings", execution_template_schema(&response, schema));
+            }
+            if (string_is(&response, tool, "name", "read_files")) read_help = strstr(help, "1..32") && strstr(help, "262144");
+            if (string_is(&response, tool, "name", "search_text")) search_help = strstr(help, "stat") != NULL;
             if (string_is(&response, tool, "name", "stat")) stat_title = title >= 0;
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
         }
         record(pilot ? "MCP first tool exposes a title" : "MCP thirty-nine tools expose human-readable titles",
-            titles_valid && (pilot ? count == 1 : count == 39 && tool < 0 && execution_title && stat_title && discovery_title && current_time_title));
+            titles_valid && (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0 && execution_title && stat_title && discovery_title && current_time_title));
         record("MCP tool descriptions cover nested fields and declared required names", schemas_valid &&
-            (pilot ? count == 1 : count == 39 && tool < 0));
+            (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0));
+        if (!pilot) {
+            record("MCP execute_program description explains batch fields and budgets", execution_help);
+            record("MCP read_files description gives item and byte limits", read_help);
+            record("MCP search_text description points to stat for path checks", search_help);
+        }
     }
     cdx_json_free(&response);
     execution_validation_cases(&client, pilot);

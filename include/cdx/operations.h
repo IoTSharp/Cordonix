@@ -15,6 +15,9 @@ typedef struct cdx_execution_outcome {
 cdx_execution_outcome cdx_execute_program_call(const cdx_json *json, int arguments,
                                                 cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
+void cdx_call_with_catalog(const char *operation, const cdx_json *request, int arguments,
+                           cdx_cancel_handle cancellation, cdx_json_output *output, const cdx_tool_catalog *catalog);
+void cdx_mcp_initialize_result(cdx_json_output *output, cdx_tool_profile profile);
 void cdx_adapter_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_process_query_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_ssh_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);

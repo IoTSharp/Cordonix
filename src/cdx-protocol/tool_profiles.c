@@ -27,35 +27,65 @@ const char *cdx_tool_profile_name(cdx_tool_profile profile) {
     }
 }
 
+/* Keep the full list in tools/list order. The last profile in each row is
+   the smallest discovery surface that still includes this operation. */
+static const struct {
+    const char *name;
+    cdx_tool_profile through;
+} registry[] = {
+    {"current_time", CDX_TOOL_PROFILE_CODEX}, {"create_directory", CDX_TOOL_PROFILE_CODEX},
+    {"ssh", CDX_TOOL_PROFILE_FULL}, {"phone", CDX_TOOL_PROFILE_FULL},
+    {"query_processes", CDX_TOOL_PROFILE_CODEX}, {"search_text", CDX_TOOL_PROFILE_CODEX},
+    {"git_status", CDX_TOOL_PROFILE_CODEX}, {"create_file", CDX_TOOL_PROFILE_CODEX},
+    {"tool_info", CDX_TOOL_PROFILE_CODEX}, {"execute_program", CDX_TOOL_PROFILE_CODEX},
+    {"workspace_open", CDX_TOOL_PROFILE_CODEX}, {"list_directory", CDX_TOOL_PROFILE_CODEX},
+    {"resolve_path", CDX_TOOL_PROFILE_CODEX}, {"verify_encoding", CDX_TOOL_PROFILE_CODEX},
+    {"read_file", CDX_TOOL_PROFILE_CODEX}, {"workspace_read", CDX_TOOL_PROFILE_CODEX},
+    {"workspace_edit", CDX_TOOL_PROFILE_CODEX}, {"workspace_commit", CDX_TOOL_PROFILE_CODEX},
+    {"workspace_convert_encoding", CDX_TOOL_PROFILE_CODEX}, {"workspace_status", CDX_TOOL_PROFILE_CODEX},
+    {"workspace_search", CDX_TOOL_PROFILE_CODEX}, {"workspace_close", CDX_TOOL_PROFILE_CODEX},
+    {"sftp", CDX_TOOL_PROFILE_FULL}, {"http", CDX_TOOL_PROFILE_FULL},
+    {"serial", CDX_TOOL_PROFILE_FULL}, {"network", CDX_TOOL_PROFILE_FULL},
+    {"read_files", CDX_TOOL_PROFILE_CODEX}, {"screenshot", CDX_TOOL_PROFILE_FULL},
+    {"vnc_screenshot", CDX_TOOL_PROFILE_FULL}, {"data_query", CDX_TOOL_PROFILE_LOCAL_CODE},
+    {"hash_file", CDX_TOOL_PROFILE_CODEX}, {"copy_file", CDX_TOOL_PROFILE_CODEX},
+    {"move_file", CDX_TOOL_PROFILE_CODEX}, {"find_files", CDX_TOOL_PROFILE_CODEX},
+    {"find_program", CDX_TOOL_PROFILE_CODEX}, {"stat", CDX_TOOL_PROFILE_CODEX},
+    {"project_facts", CDX_TOOL_PROFILE_CODEX}, {"failure_loop", CDX_TOOL_PROFILE_CODEX},
+    {"diagnostic_view", CDX_TOOL_PROFILE_CODEX}
+};
+
+#define TOOL_COUNT (sizeof(registry) / sizeof(registry[0]))
+_Static_assert(TOOL_COUNT <= sizeof(((cdx_tool_catalog *)0)->names) / sizeof(const char *), "catalog capacity");
+
+static size_t lookup(const char *name) {
+    size_t i;
+    if (name) {
+        for (i = 0; i < TOOL_COUNT; ++i)
+            if (!strcmp(name, registry[i].name)) return i;
+    }
+    return TOOL_COUNT;
+}
+
+int cdx_tool_supported(const char *name) {
+    return lookup(name) < TOOL_COUNT;
+}
+
 int cdx_tool_profile_advertises(cdx_tool_profile profile, const char *tool_name) {
-    static const char *const local_code[] = {
-        "current_time", "create_directory", "query_processes", "search_text", "git_status",
-        "create_file", "tool_info", "execute_program", "workspace_open",
-        "list_directory", "resolve_path", "verify_encoding", "read_file",
-        "workspace_read", "workspace_edit", "workspace_commit",
-        "workspace_convert_encoding", "workspace_status", "workspace_search",
-        "workspace_close", "read_files", "data_query", "find_files",
-        "find_program", "hash_file", "copy_file", "move_file", "stat",
-        "project_facts", "failure_loop", "diagnostic_view"
-    };
-    static const char *const codex[] = {
-        "current_time", "create_directory", "query_processes", "search_text", "git_status",
-        "create_file", "tool_info", "execute_program", "workspace_open", "list_directory",
-        "resolve_path", "verify_encoding", "read_file", "workspace_read", "workspace_edit",
-        "workspace_commit", "workspace_convert_encoding", "workspace_status", "workspace_search",
-        "workspace_close", "read_files", "find_files", "find_program", "hash_file", "copy_file", "move_file", "stat",
-        "project_facts", "failure_loop", "diagnostic_view"
-    };
     size_t i;
     if (profile == CDX_TOOL_PROFILE_FULL) return 1;
-    if (profile == CDX_TOOL_PROFILE_LOCAL_CODE) {
-        for (i = 0; i < sizeof(local_code) / sizeof(local_code[0]); ++i)
-            if (!strcmp(tool_name, local_code[i])) return 1;
-        return 0;
+    if (!cdx_tool_profile_name(profile)) return 0;
+    i = lookup(tool_name);
+    return i < TOOL_COUNT && profile <= registry[i].through;
+}
+
+cdx_tool_catalog cdx_tool_profile_catalog(cdx_tool_profile profile) {
+    cdx_tool_catalog catalog = {0};
+    size_t i;
+    catalog.profile = cdx_tool_profile_name(profile);
+    if (catalog.profile) {
+        for (i = 0; i < TOOL_COUNT; ++i)
+            if (profile <= registry[i].through) catalog.names[catalog.count++] = registry[i].name;
     }
-    if (profile == CDX_TOOL_PROFILE_CODEX) {
-        for (i = 0; i < sizeof(codex) / sizeof(codex[0]); ++i)
-            if (!strcmp(tool_name, codex[i])) return 1;
-    }
-    return 0;
+    return catalog;
 }

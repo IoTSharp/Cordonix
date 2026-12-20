@@ -17,7 +17,7 @@
 #define SESSION_MAX_MS (24ull * 60ull * 60ull * 1000ull)
 #define SESSION_MAX_REQUESTS 100000u
 typedef struct input_reader { HANDLE available, consumed, stop; char *line; size_t line_length; int eof, oversized; } input_reader;
-typedef struct active_request { HANDLE thread, cancel; cdx_json json; cdx_json_output reply; int params, id; cdx_phone_session *phone; ULONGLONG started_ms; } active_request;
+typedef struct active_request { HANDLE thread, cancel; cdx_json json; cdx_json_output reply; int params, id; cdx_phone_session *phone; const cdx_tool_catalog *catalog; ULONGLONG started_ms; } active_request;
 static CRITICAL_SECTION output_lock;
 int cdx_phone_ui(const wchar_t *target, int smoke);
 int cdx_phone_ui_tray(const wchar_t *target);
@@ -41,21 +41,6 @@ static void rpc_error(const cdx_json *json, int id, int code, const char *messag
 }
 static int string_node(const cdx_json *json, int node, const char *value) {
     return node >= 0 && json->nodes[node].type == CDX_JSON_STRING && !strcmp(json->nodes[node].string, value);
-}
-static int supported_tool(const char *name) {
-    static const char *const names[] = {
-        "current_time", "create_directory", "ssh", "phone", "query_processes", "search_text", "git_status",
-        "create_file", "tool_info", "execute_program", "workspace_open", "list_directory",
-        "resolve_path", "verify_encoding", "read_file", "workspace_read", "workspace_edit",
-        "workspace_commit", "workspace_convert_encoding", "workspace_status", "workspace_search",
-        "workspace_close", "sftp", "http", "serial", "network", "read_files", "screenshot", "vnc_screenshot",
-        "data_query", "find_files", "find_program", "hash_file", "copy_file", "move_file", "stat",
-        "project_facts", "failure_loop", "diagnostic_view"
-    };
-    size_t i;
-    if (!name) return 0;
-    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) if (!strcmp(name, names[i])) return 1;
-    return 0;
 }
 static int asynchronous_tool(const char *name) {
     return name && (!strcmp(name, "execute_program") || !strcmp(name, "search_text") ||
@@ -91,7 +76,7 @@ static void build_rpc_error(cdx_json_output *output, const cdx_json *json, int i
     cdx_json_quote(output, message, strlen(message));
     cdx_json_raw(output, "}}");
 }
-static void tool_response(const cdx_json *json, int params, int id, HANDLE cancellation, cdx_phone_session *phone, cdx_json_output *reply) {
+static void tool_response(const cdx_json *json, int params, int id, HANDLE cancellation, cdx_phone_session *phone, const cdx_tool_catalog *catalog, cdx_json_output *reply) {
     int name, arguments;
     cdx_json_output data, output;
     cdx_json parsed;
@@ -108,7 +93,7 @@ static void tool_response(const cdx_json *json, int params, int id, HANDLE cance
         build_rpc_error(&output, json, id, -32602, "Tool name must be a string");
         goto done;
     }
-    if (!supported_tool(json->nodes[name].string)) {
+    if (!cdx_tool_supported(json->nodes[name].string)) {
         build_rpc_error(&output, json, id, -32602, "Unknown tool");
         goto done;
     }
@@ -123,7 +108,7 @@ static void tool_response(const cdx_json *json, int params, int id, HANDLE cance
     }
     if (!strcmp(json->nodes[name].string, "phone") && arguments >= 0 && json->nodes[arguments].type == CDX_JSON_OBJECT)
         cdx_phone_session_call(phone, json, arguments, cancellation, &data);
-    else cdx_call(json->nodes[name].string, json, arguments, cancellation, &data);
+    else cdx_call_with_catalog(json->nodes[name].string, json, arguments, cancellation, &data, catalog);
     memset(&parsed, 0, sizeof(parsed));
     if (!data.failed && data.data && cdx_json_parse(&parsed, data.data, data.size)) {
         status_node = cdx_json_get(&parsed, 0, "status");
@@ -149,7 +134,7 @@ done:
 }
 static DWORD WINAPI execution_worker(void *context) {
     active_request *active = (active_request *)context;
-    tool_response(&active->json, active->params, active->id, active->cancel, active->phone, &active->reply);
+    tool_response(&active->json, active->params, active->id, active->cancel, active->phone, active->catalog, &active->reply);
     return 0;
 }
 static int finish_active(active_request *active, int cancel) {
@@ -167,7 +152,7 @@ static void reject_pending(const cdx_mcp_request *request, const active_request 
         active->thread ? &active->json : NULL, active->id, active->params, active->started_ms, GetTickCount64());
     send_output(&output); cdx_json_output_free(&output);
 }
-static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_session *phone, ULONGLONG deadline) {
+static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_session *phone, ULONGLONG deadline, const cdx_tool_catalog *catalog) {
     unsigned iteration;
     for (iteration = 0; iteration < CDX_MCP_QUEUE_CAPACITY && queue->count && GetTickCount64() < deadline; ++iteration) {
         cdx_mcp_request request;
@@ -180,13 +165,14 @@ static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_
         cdx_mcp_queue_remove(queue, 0, &request);
         if (asynchronous_tool(request.json.nodes[cdx_json_get(&request.json, request.params, "name")].string)) {
             active->json = request.json; active->id = request.id; active->params = request.params;
+            active->catalog = catalog;
             active->phone = phone;
             active->started_ms = GetTickCount64(); active->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
             active->thread = active->cancel ? CreateThread(NULL, 0, execution_worker, active, 0, NULL) : NULL;
             if (active->thread) return;
             if (active->cancel) CloseHandle(active->cancel);
             memset(active, 0, sizeof(*active)); rpc_error(&request.json, request.id, -32603, "Cannot start execution worker");
-        } else tool_response(&request.json, request.params, request.id, NULL, phone, NULL);
+        } else tool_response(&request.json, request.params, request.id, NULL, phone, catalog, NULL);
         cdx_json_free(&request.json);
     }
 }
@@ -226,6 +212,7 @@ static int run_mcp(cdx_tool_profile profile) {
     unsigned count = 0, iteration;
     ULONGLONG deadline = GetTickCount64() + SESSION_MAX_MS;
     int initialized = 0;
+    const cdx_tool_catalog catalog = cdx_tool_profile_catalog(profile);
     cdx_phone_session *phone = cdx_phone_session_create();
     if (!phone) return 1;
     memset(&reader, 0, sizeof(reader)); memset(&active, 0, sizeof(active)); memset(&queue, 0, sizeof(queue));
@@ -244,7 +231,7 @@ static int run_mcp(cdx_tool_profile profile) {
         size_t input_bytes;
         (void)finish_active(&active, 0);
         if (reader.eof) break;
-        run_pending(&queue, &active, phone, deadline);
+        run_pending(&queue, &active, phone, deadline, &catalog);
         now = GetTickCount64();
         if (now >= deadline) break;
         remaining = (DWORD)(deadline - now);
@@ -287,7 +274,7 @@ static int run_mcp(cdx_tool_profile profile) {
             /* Notifications never receive JSON-RPC responses. */
         } else if (string_node(&json, method, "initialize")) {
             cdx_json_output_init(&output); response_start(&output, &json, id);
-            cdx_json_raw(&output, ",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"Cordonix\",\"version\":\"" CDX_VERSION "\"},\"instructions\":\"Use typed tools and literal argv. Include purpose with execute_program. After every program call, tell the user the program, purpose and observed outcome in a short sentence. workspace_edit changes only memory; commit explicitly before external builds. Close or commit dirty documents before session end. Overlapping tool calls wait in a bounded FIFO; cancel unwanted queued requests through notifications/cancelled.\"}}");
+            cdx_mcp_initialize_result(&output, profile);
             send_output(&output); cdx_json_output_free(&output); initialized = 1;
         } else if (string_node(&json, method, "ping")) {
             cdx_json_output_init(&output); response_start(&output, &json, id); cdx_json_raw(&output, ",\"result\":{}}"); send_output(&output); cdx_json_output_free(&output);
@@ -304,7 +291,7 @@ static int run_mcp(cdx_tool_profile profile) {
                 tool_arguments = cdx_json_get(&json, params, "arguments");
                 if (tool_name < 0 || json.nodes[tool_name].type != CDX_JSON_STRING)
                     rpc_error(&json, id, -32602, "Tool name must be a string");
-                else if (!supported_tool(json.nodes[tool_name].string))
+                else if (!cdx_tool_supported(json.nodes[tool_name].string))
                     rpc_error(&json, id, -32602, "Unknown tool");
                 else if (tool_arguments >= 0 && json.nodes[tool_arguments].type != CDX_JSON_OBJECT)
                     rpc_error(&json, id, -32602, "Tool arguments must be an object");

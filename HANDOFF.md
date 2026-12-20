@@ -1,5 +1,22 @@
 # Handoff
 
+## Agent tool discovery (development)
+
+Both MCP entry points use the same tool registry and initialization guidance.
+Keep the 39/31/30 profile memberships and direct-call validation separate.
+The [fresh-client check](docs/mcp-tool-guide.md#fresh-client-smoke-check)
+compares server names and client visibility. Use `full` to advertise every
+tool. Standalone requests and pre-change clients may lack the new fields.
+
+Local validation on 2026-12-20 used `0.7.6-dev.discovery`. Windows
+`eng\build.cmd` and `eng\test.cmd` passed, including 287 real MCP checks.
+The new executable returned 39, 31 and 30 unique names matching the three
+corresponding tool lists. WSL Ubuntu `sh eng/test-linux.sh` passed with
+native ripgrep checks skipped because rg was absent. A separate Windows
+connection through the installed 0.7.6 launcher advertised 39 tools with
+`full` and completed the CSV count. Existing Codex connections still showed
+30 tools. The development changes have no published release yet.
+
 ## v0.7.6 execution result projection (2026-12-20, Asia/Shanghai)
 
 Removed the presentation-only `call_summary` property from expanded

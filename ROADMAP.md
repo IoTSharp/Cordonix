@@ -1,5 +1,13 @@
 # Cordonix Roadmap
 
+## Agent tool discovery (development)
+
+The server reports its active profile and advertised names in MCP `tool_info`.
+Real stdio tests compare those names with `tools/list` and check common limits
+in top-level descriptions. Measure actual tool choice separately with comparable
+file, search and Git tasks in fresh clients. A passing protocol test cannot
+predict the proportion of shell calls an agent will make.
+
 ## v0.7.6 execution result projection (2026-12-20)
 
 Expanded `execute_program` results and ordered batch step results keep the

@@ -14,6 +14,24 @@ server tool name in `tools/list` is `data_query`. Use the schema actually
 returned, including required fields, enums and bounds. Do not infer support
 from a fixed total tool count or a source checkout's documentation.
 
+The development MCP response includes `tool_profile` and `advertised_tools`
+(an array of unqualified names). These describe the server before any client
+filtering. Older builds and standalone `--request` results may omit them.
+Discover the client's visible names once, then inspect only the signatures
+needed for the current task. A profile change takes effect on a new connection.
+
+| Task | First choice | Check before continuing |
+| --- | --- | --- |
+| Read several files or line ranges | `read_files` | 1–32 items, 1–1000 lines per range, 1–262144 UTF-8 bytes per item. Page by `next_line` and inspect each status. |
+| Find paths or search text | `find_files` for names, `search_text` for content | Check uncertain roots with `stat`. Use `find_program` to resolve rg and Git. |
+| Inspect or run Git | `git_status` for worktree state, `execute_program` for other commands | Compare branch, HEAD and index values in the caller before an authorized write. Successful exits alone do not assert those values. |
+| Combine independent commands | `execute_program` with 1–8 steps | Only `steps` and optional `timeout_ms` at the root. Each step defaults to 32768 output bytes. The sum cannot exceed 262144. |
+| Filter JSON, CSV or JSONL | `data_query` in `local-code` or `full` | Require `scan_complete` for totals. |
+
+Combine different tool results in the caller. Correct invalid inputs before
+launch. Check effects after an uncertain write. A policy or permission denial
+applies across entry points, including scripts and alternate executors.
+
 If the client cannot expose the raw tool list, use its tool-discovery interface
 and record the visible tool names and schemas. A missing interface is an
 evidence limitation. Testing a separate binary proves that binary's contract,
@@ -256,7 +274,7 @@ build does not change an existing connection.
 
 | Need | Tool and minimum fields | Result boundary |
 | --- | --- | --- |
-| Identify the connected runtime | `tool_info`: `{}` | Version, build revision/dirty flag and update capability; counters are per-session logical operations. |
+| Identify the connected runtime | `tool_info` with `{}` | Compare `tool_profile` and `advertised_tools` against visible names. Check version, build revision, dirty flag and update capability. Counters track logical operations per session. |
 | Run one local program | `execute_program`: absolute `program`, literal `args`, absolute `cwd` | Bounded execution owns descendants. Inspect exit/status/cleanup; never launch persistent services here. |
 | Read Git changes | `git_status`: absolute Git `program`, worktree `cwd` | Parsed porcelain paths, including renames. Does not stage or modify Git. |
 | Inspect local processes | `query_processes`: optional name/command filters | Windows only, read-only. Partial access and truncated results are not a complete process inventory. |
@@ -501,11 +519,11 @@ and verify the observed result in a fresh connection.
    the [installation guide](install-update.md). Record the installation version
    separately from the connected `tool_info` result. Opening a chat can reuse
    a process, so a new chat alone is not a version check.
-2. Verify the actual names and schemas for the current additions (`stat` and
-   `find_program`) together with the existing data, discovery and file-operation
-   tools in the selection table. Presence and platform action support are
-   separate observations.
-3. Run the inline CSV `data_query` above. Require `count:2` and
+2. Compare the server's advertised names with `tools/list` and the client's
+   visible names. Check the top-level descriptions for batch limits even when
+   a client simplifies nested schemas. Record any filtering separately from
+   platform support.
+3. With `full` or `local-code`, run the inline CSV `data_query` above. Require `count:2` and
    `scan_complete:true`. Record the returned status and scan fields; a partial
    scan does not prove a total count.
 4. For file workflows, run `find_files` against a small known fixture and hash

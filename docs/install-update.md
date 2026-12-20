@@ -39,13 +39,15 @@ cdx.exe --install --source auto --proxy http://127.0.0.1:7890
 ```toml
 [mcp_servers.cordonix]
 command = 'C:\Users\USER\AppData\Local\Cordonix\cdx-launch.exe'
-args = ['--launch', '--mcp', '--tool-profile', 'codex']
+args = ['--launch', '--mcp', '--tool-profile', 'full']
 startup_timeout_sec = 60
 tool_timeout_sec = 300
 ```
 
-`codex` is the compact local-coding profile. Use `local-code` when the session
-needs `data_query`, and omit the profile for network, device or visual tools.
+`full` 展示全部 39 项工具。只需本地操作时可选 `local-code`（31 项，含
+`data_query`）或 `codex`（30 项）。更换档案后需新建 MCP 连接，核对
+[`tool_info` 与客户端可见清单](mcp-tool-guide.md#discover-the-connected-contract)。
+显示工具不会授予访问设备、远程主机或修改文件的权限。
 
 ```text
 cdx.exe --install --check-only

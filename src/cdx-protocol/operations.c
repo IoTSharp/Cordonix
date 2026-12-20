@@ -1781,6 +1781,11 @@ static void query_file_stat(const cdx_json *json, int arguments, cdx_cancel_hand
 }
 
 void cdx_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
+    cdx_call_with_catalog(operation, request, arguments, cancellation, output, NULL);
+}
+
+void cdx_call_with_catalog(const char *operation, const cdx_json *request, int arguments,
+                           cdx_cancel_handle cancellation, cdx_json_output *output, const cdx_tool_catalog *catalog) {
     int valid = 1;
     unsigned long long id;
     workspace_slot *slot;
@@ -1799,6 +1804,17 @@ void cdx_call(const char *operation, const cdx_json *request, int arguments, cdx
         cdx_json_raw(output, ",\"commit_checks\":"); cdx_json_uint(output, commit_checks);
         cdx_json_raw(output, ",\"build_revision\":\"" CDX_BUILD_REVISION "\",\"build_dirty\":");
         cdx_json_raw(output, CDX_BUILD_DIRTY < 0 ? "null" : CDX_BUILD_DIRTY ? "true" : "false");
+        if (catalog && catalog->profile) {
+            size_t i;
+            cdx_json_raw(output, ",\"tool_profile\":");
+            cdx_json_quote(output, catalog->profile, strlen(catalog->profile));
+            cdx_json_raw(output, ",\"advertised_tools\":[");
+            for (i = 0; i < catalog->count; ++i) {
+                if (i) cdx_json_raw(output, ",");
+                cdx_json_quote(output, catalog->names[i], strlen(catalog->names[i]));
+            }
+            cdx_json_raw(output, "]");
+        }
         cdx_json_raw(output, ",\"update_command\":\"--checkupgrade\",\"counter_scope\":\"logical operations, not physical disk IO\",\"max_documents\":16,\"max_document_bytes\":8388608}"); return;
     }
     if (arguments < 0) { error_result(output, "validation_error", "arguments must be an object"); return; }
