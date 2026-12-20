@@ -1,5 +1,32 @@
 # Handoff
 
+## Codex local workflow optimization source batch (2026-12-20, Asia/Shanghai)
+
+The source tree adds the `codex` MCP tool profile for ordinary local coding
+sessions. It advertises 30 typed file, search, Git, process, execution and
+diagnostic tools. `local-code` and `full` remain available, and direct tool
+calls keep the complete validation set. The Windows environment wrapper now
+avoids repeated Visual Studio PATH expansion, and the final test wrapper uses a
+known Git path before a bounded `where.exe` fallback.
+
+Windows `eng\build.cmd` and `eng\test.cmd` passed with `CDX_VERSION=0.7.5` and
+MSVC 14.52.37025. The profile unit checks passed inside the final gate. The
+Linux stdio profile fixture passed 13 checks, including the 30-member profile.
+The Windows Python-to-cdx fixture was NOT_RUN because the current execution
+policy blocked its direct launch. Linux and Windows package gates passed with
+73 payload files and 75 SPDX files. Publication, fresh installed-client
+adoption and a provider credential readback remain separate gates. The
+installed stable launcher still points to v0.7.4 at the time of this handoff.
+
+Machine-level Codex changes are recorded in
+`docs/codex-optimization-2026-12-20.zh-CN.md`. They include the compact
+`codex` default, explicit Node paths for npx MCP servers, disabled redundant
+memory/sequential-thinking/time servers, a direct `.codex` Impeccable hook, a
+lower auto-compaction threshold and command-backed Sonnet.VIP authentication.
+The helper is backed by Windows Credential Manager. Historical backups and
+SQLite may still contain old credentials and require provider-side rotation and
+retention cleanup.
+
 ## v0.7.4 publication and local adoption (2026-12-15, Asia/Shanghai)
 
 Published from commit `666b77c299a44b44863ca563817ddfcc52572d42`. The tagged

@@ -43,7 +43,7 @@ Apply these rules to source, tests and documentation. Implement authorized requi
 - The Windows build uses the verified MSVC path and C11 warnings as errors. Debug validation should include static analysis and sanitizer coverage where the toolchain supports it.
 - Test fixtures cover Unicode, spaces, quotes, `$()` literals, newlines, CP936, UTF-8 BOM, CRLF, mixed EOL, stale hashes, ambiguous matches, timeouts, cancellation, descendant cleanup and output limits.
 - Windows uses `eng\build.cmd` and the final gate `eng\test.cmd`. Run these scripts in the development terminal. Cordonix `execute_program` rejects batch entry points.
-- Linux uses `sh eng/build-linux.sh` and `sh eng/test-linux.sh`. Both platforms' test entry points build first. Check [CI](.github/workflows/ci.yml) for packaging and installation jobs. Keep test binaries and fixtures under `build/`.
+- Linux uses `sh eng/build-linux.sh` and `sh eng/test-linux.sh`. Both platforms' test entry points build first. Check `.github/workflows/ci.yml` for packaging and installation jobs. Keep test binaries and fixtures under `build/`.
 - Report the platform, command and observed result for each applicable gate. Keep unrun checks explicit. Native tests, installed runtime and fresh Codex MCP interoperability are independent. For MCP changes verify the connected runtime and its advertised schema using the [MCP guide](docs/mcp-tool-guide.md).
 
 ## Git and delivery

@@ -1,6 +1,6 @@
 @echo off
-set "PATH=%SystemRoot%\System32;%SystemRoot%;%ProgramFiles%\Git\cmd;%LOCALAPPDATA%\Microsoft\WindowsApps;%PATH%"
 if defined VSCMD_VER exit /b 0
+set "PATH=%SystemRoot%\System32;%SystemRoot%;%ProgramFiles%\Git\cmd;%LOCALAPPDATA%\Microsoft\WindowsApps;%PATH%"
 if exist "%ProgramFiles%\Microsoft Visual Studio\18\Community\Common7\Tools\VsDevCmd.bat" goto vs18
 if exist "%ProgramFiles%\Microsoft Visual Studio\18\Professional\Common7\Tools\VsDevCmd.bat" goto vs18professional
 if exist "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" goto vs22enterprise

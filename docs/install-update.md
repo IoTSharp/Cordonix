@@ -39,10 +39,13 @@ cdx.exe --install --source auto --proxy http://127.0.0.1:7890
 ```toml
 [mcp_servers.cordonix]
 command = 'C:\Users\USER\AppData\Local\Cordonix\cdx-launch.exe'
-args = ['--launch', '--mcp']
+args = ['--launch', '--mcp', '--tool-profile', 'codex']
 startup_timeout_sec = 60
 tool_timeout_sec = 300
 ```
+
+`codex` is the compact local-coding profile. Use `local-code` when the session
+needs `data_query`, and omit the profile for network, device or visual tools.
 
 ```text
 cdx.exe --install --check-only

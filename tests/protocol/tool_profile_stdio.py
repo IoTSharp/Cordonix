@@ -24,14 +24,23 @@ LOCAL_CODE = frozenset((
     "project_facts", "failure_loop", "diagnostic_view",
 ))
 
+CODEX = frozenset((
+    "current_time", "create_directory", "create_file", "tool_info", "execute_program",
+    "query_processes", "search_text", "find_files", "find_program", "git_status",
+    "hash_file", "list_directory", "resolve_path", "stat", "verify_encoding",
+    "read_file", "read_files", "workspace_open", "workspace_read", "workspace_edit",
+    "workspace_convert_encoding", "workspace_commit", "workspace_status", "workspace_search",
+    "workspace_close", "project_facts", "failure_loop", "diagnostic_view", "copy_file", "move_file",
+))
+
 
 def cancelled(signum: int, _frame: object) -> None:
     raise InterruptedError(f"cancelled by signal {signum}")
 
 
 def check(receipt: dict, name: str, passed: bool, detail: object = None) -> None:
-    if len(receipt["checks"]) >= 12:
-        raise ValueError("twelve-check bound exceeded")
+    if len(receipt["checks"]) >= 16:
+        raise ValueError("sixteen-check bound exceeded")
     receipt["checks"].append({"name": name, "status": "PASS" if passed else "FAIL", "detail": detail})
     print(f"{name}: {'PASS' if passed else 'FAIL'}", flush=True)
 
@@ -66,13 +75,13 @@ def main() -> int:
     deadline = started + args.deadline_seconds - 20
     receipt = {"status": "FAIL", "pilot": args.pilot, "platform": sys.platform,
                "executable": str(executable), "executable_sha256": sha256(executable.read_bytes()),
-               "deadline_seconds": args.deadline_seconds, "max_checks": 12,
+               "deadline_seconds": args.deadline_seconds, "max_checks": 16,
                "processes": [], "checks": [], "calls": [], "retries": 0}
     signal.signal(signal.SIGINT, cancelled)
     signal.signal(signal.SIGTERM, cancelled)
     try:
         lists = {}
-        profiles = (None,) if args.pilot else (None, "full", "local-code")
+        profiles = (None,) if args.pilot else (None, "full", "local-code", "codex")
         for profile in profiles:
             if time.monotonic() >= deadline:
                 raise TimeoutError("profile acceptance operation deadline reached")
@@ -107,6 +116,11 @@ def main() -> int:
                     error = response.get("error", {})
                     check(receipt, "unknown tool retains JSON-RPC validation", error.get("code") == -32602 and
                           error.get("message") == "Unknown tool")
+                if profile == "codex":
+                    check(receipt, "codex has exactly the 30 coding members", set(members) == CODEX,
+                          {"missing": sorted(CODEX - members.keys()), "extra": sorted(members.keys() - CODEX)})
+                    check(receipt, "codex is a strict subset of local-code",
+                          set(members) < set(tool_map(lists["local-code"])))
             finally:
                 client.close()
         if not args.pilot:

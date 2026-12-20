@@ -461,7 +461,7 @@ int main(int argc, char **argv) {
     else if (argc == 4 && !strcmp(argv[1], "--mcp") && !strcmp(argv[2], "--tool-profile")) {
         cdx_tool_profile profile;
         if (cdx_tool_profile_parse(argv[3], &profile)) result = run_mcp(profile);
-        else { (void)fputs("Unknown tool profile; expected full or local-code.\n", stderr); result = 2; }
+        else { (void)fputs("Unknown tool profile; expected full, local-code or codex.\n", stderr); result = 2; }
     }
     else if (argc == 3 && !strcmp(argv[1], "--request")) result = run_request(argv[2], 0);
     else if (argc >= 2 && !strcmp(argv[1], "--summarize-receipts")) result = summarize_receipts(argc - 2, argv + 2);

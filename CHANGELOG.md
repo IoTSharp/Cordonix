@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added the `codex` MCP tool profile for ordinary local coding sessions. It advertises 30 typed file, search, Git, process, execution and diagnostic tools while keeping `local-code`, `full` and direct-call validation compatible.
+- Fixed the Windows test wrapper's repeated Visual Studio environment setup and Git lookup so a long inherited PATH no longer causes the batch gate to stop before running tests.
+
 ## 0.7.4 - 2026-12-15
 
 - The v0.7.3 tag stopped at Linux packaging. Both archives now include the first-call reliability guide.

@@ -1,5 +1,19 @@
 # Cordonix Roadmap
 
+## Codex local workflow optimization (2026-12-20)
+
+The source tree now includes a compact `codex` MCP profile for the most common
+local coding calls. The profile keeps typed file reads and edits, search, Git
+status, program discovery, bounded execution, process inspection and diagnostic
+helpers. `local-code` and `full` remain available for broader tasks. Windows
+`eng\test.cmd` now avoids repeated Visual Studio PATH expansion and uses an
+explicit Git path with a bounded fallback.
+
+Local acceptance is PASS on Windows with `eng\build.cmd` and `eng\test.cmd`
+using MSVC 14.52.37025. The new profile's C11 checks pass inside the full gate.
+Fresh stdio adoption, Linux gates, packaging, publication and installed-client
+readback remain separate checks.
+
 ## First-call reliability and visible execution (2026-12-15)
 
 This section sets the current order of work. Earlier sections retain their original

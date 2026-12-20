@@ -413,7 +413,8 @@ int wmain(int argc, wchar_t **argv) {
         cdx_tool_profile profile;
         if (!wcscmp(argv[3], L"full")) profile = CDX_TOOL_PROFILE_FULL;
         else if (!wcscmp(argv[3], L"local-code")) profile = CDX_TOOL_PROFILE_LOCAL_CODE;
-        else { (void)fputs("Unknown tool profile; expected full or local-code.\n", stderr); profile = (cdx_tool_profile)-1; }
+        else if (!wcscmp(argv[3], L"codex")) profile = CDX_TOOL_PROFILE_CODEX;
+        else { (void)fputs("Unknown tool profile; expected full, local-code or codex.\n", stderr); profile = (cdx_tool_profile)-1; }
         result = profile == (cdx_tool_profile)-1 ? 2 : run_mcp(profile);
     }
     else if (argc == 2 && !wcscmp(argv[1], L"--phone-helper")) result = run_phone_helper();
@@ -432,8 +433,8 @@ int wmain(int argc, wchar_t **argv) {
     }
     else if (argc == 2 && !wcscmp(argv[1], L"--checkupgrade")) result = check_upgrade(NULL);
     else if (argc == 4 && !wcscmp(argv[1], L"--checkupgrade") && !wcscmp(argv[2], L"--install-root")) result = check_upgrade(argv[3]);
-    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
+    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
     else if (argc == 2 && !wcscmp(argv[1], L"--version")) { (void)puts(CDX_VERSION_TEXT); result = 0; }
-    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
+    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
     DeleteCriticalSection(&output_lock); return result;
 }

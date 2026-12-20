@@ -28,7 +28,7 @@ connection under its lifecycle owner; do not terminate shared MCP services.
 
 ## Tool profiles and execution projections
 
-The development executable accepts `cdx --mcp [--tool-profile full|local-code]`.
+The development executable accepts `cdx --mcp [--tool-profile full|local-code|codex]`.
 In the current development tree, omission and explicit `full` advertise the same 39 tools, in the same order with
 the same schemas. `local-code` advertises 31 tools: it omits `ssh`, `sftp`, `http`,
 `network`, `serial`, `phone`, `screenshot` and `vnc_screenshot`. Every retained
@@ -36,6 +36,15 @@ schema is identical to full. Selection is fixed for that process; start a new
 connection with another profile to change it. Unknown names exit with code 2 and
 an explicit stderr error. Profiles control advertisement; direct `tools/call`
 continues to validate the complete supported-tool set and original arguments.
+
+`codex` advertises 30 local coding tools. It keeps typed file reads and edits,
+search, Git status, program discovery, bounded execution, process inspection and
+diagnostic helpers. It omits `data_query` from `local-code` so ordinary coding
+sessions carry a smaller discovery surface while the composite file-operation
+schema remains usable.
+Choose `local-code` or `full` when those operations or network, device and visual
+tools are needed. The profile changes discovery only and does not grant extra
+permissions.
 
 `execute_program` keeps `full` as its default result and adds three inputs:
 

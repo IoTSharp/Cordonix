@@ -77,10 +77,11 @@ Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releas
 
 [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Install/update](docs/install-update.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-The current source implements explicit `full` (default) and `local-code` MCP tool profiles,
+The current source implements explicit `full` (default), `local-code` and `codex` MCP tool profiles,
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
 context-efficiency harness. Start the
-current binary with `cdx --mcp --tool-profile local-code` to advertise 31 local coding tools.
+current binary with `cdx --mcp --tool-profile codex` to advertise 30 frequently used coding tools,
+or use `local-code` for the complete 31-tool local surface.
 Omitting the profile advertises all 39. Profiles affect discovery, while direct-call validation
 remains available. See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
 [implementation and acceptance record](docs/context-efficiency-plan-2026-11-12.zh-CN.md) and

@@ -3,7 +3,8 @@
 
 typedef enum cdx_tool_profile {
     CDX_TOOL_PROFILE_FULL = 0,
-    CDX_TOOL_PROFILE_LOCAL_CODE
+    CDX_TOOL_PROFILE_LOCAL_CODE,
+    CDX_TOOL_PROFILE_CODEX
 } cdx_tool_profile;
 
 int cdx_tool_profile_parse(const char *name, cdx_tool_profile *profile);
