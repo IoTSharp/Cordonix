@@ -43,7 +43,7 @@
 | Real stdio profile regression | PASS on Linux, NOT_RUN on Windows | WSL Ubuntu fixture passed 13 checks including the 30-member profile. Windows direct Python-to-cdx launch was blocked by the current execution policy. |
 | Linux build/test | PASS | `CDX_VERSION=0.7.5`，`sh eng/test-linux.sh`，native Linux ripgrep remains `NOT_RUN` because it is absent. |
 | Package/release | PASS | v0.7.5 workflow `50586181438` passed Windows/Linux, GitHub publication and Gitee source mirroring. Gitee assets were completed by an idempotent repair after an initial upload timeout. Both public releases now have 14 assets. |
-| Fresh Codex client adoption | UNKNOWN | 当前连接未回读新 schema，旧安装目录仍是 v0.7.4 |
+| Fresh Codex client adoption | PASS for fresh runtime, UNKNOWN for current connection | Installed pointer now reports v0.7.5 and a fresh `cdx.exe --mcp --tool-profile codex` session returned v0.7.5 with the compact schema. The already-open connection still reports v0.7.4 until reconnect. |
 | Provider credential readback | BLOCKED | 当前执行策略不允许在此会话直接运行 token helper |
 
-这份记录不声明模型成本下降。v0.7.5 已从干净提交发布，安装版仍需在新客户端进程中回读 `tool_info` 和 `codex` profile 的 `tools/list`。
+这份记录不声明模型成本下降。v0.7.5 已从干净提交发布，稳定安装指针和新进程 schema 已回读。现有打开的 MCP 连接仍需重连才能采用新 runtime。

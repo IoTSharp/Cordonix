@@ -29,8 +29,17 @@ readback confirms 14 Gitee assets and target commit
 and [v0.7.5 on Gitee](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.7.5).
 
 Fresh installed-client adoption and a provider credential readback remain
-separate gates. The installed stable launcher still points to v0.7.4 at the
-time of this handoff.
+separate gates. The stable launcher initially pointed to v0.7.4 before the
+post-release local installation step below.
+
+After the release, the v0.7.4 native updater returned a bounded
+`download_failed` result even when pointed at the verified v0.7.5 release
+endpoint. The downloaded GitHub Windows ZIP and sidecar were independently
+checked against SHA-256, the extracted executable returned `Cordonix cdx 0.7.5`,
+and the version directory plus `current.json` pointer were installed locally
+without replacing the old 0.7.4 directory. A fresh v0.7.5 MCP process returned
+protocol `2025-06-18`, version `0.7.5` and the 30-tool `codex` profile. The
+already-open MCP connection remains on 0.7.4 until it is reconnected.
 
 Machine-level Codex changes are recorded in
 `docs/codex-optimization-2026-12-20.zh-CN.md`. They include the compact
