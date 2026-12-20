@@ -14,9 +14,23 @@ MSVC 14.52.37025. The profile unit checks passed inside the final gate. The
 Linux stdio profile fixture passed 13 checks, including the 30-member profile.
 The Windows Python-to-cdx fixture was NOT_RUN because the current execution
 policy blocked its direct launch. Linux and Windows package gates passed with
-73 payload files and 75 SPDX files. Publication, fresh installed-client
-adoption and a provider credential readback remain separate gates. The
-installed stable launcher still points to v0.7.4 at the time of this handoff.
+73 payload files and 75 SPDX files.
+
+v0.7.5 was published from commit `b3d6abdee2c661633ca71eed5a08c7030702f35b`.
+The tagged workflow [50586181438](https://github.com/IoTSharp/Cordonix/actions/runs/50586181438)
+passed the Windows and Linux gates, package/SPDX/reproducibility/installation
+checks, both attestations, and GitHub publication. Gitee source mirroring
+passed. Its first asset upload timed out with exit 28 after a partial upload.
+The credential-backed publisher reused the existing release and uploaded the
+eight missing assets without replacing any existing attachment. Public
+readback confirms 14 Gitee assets and target commit
+`b3d6abdee2c661633ca71eed5a08c7030702f35b`. GitHub and Gitee releases are
+[v0.7.5 on GitHub](https://github.com/IoTSharp/Cordonix/releases/tag/v0.7.5)
+and [v0.7.5 on Gitee](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.7.5).
+
+Fresh installed-client adoption and a provider credential readback remain
+separate gates. The installed stable launcher still points to v0.7.4 at the
+time of this handoff.
 
 Machine-level Codex changes are recorded in
 `docs/codex-optimization-2026-12-20.zh-CN.md`. They include the compact

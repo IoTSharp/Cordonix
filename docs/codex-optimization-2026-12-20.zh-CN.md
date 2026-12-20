@@ -42,8 +42,8 @@
 | New profile C11 checks | PASS | `cdx-tool-profile-tests` included in `eng\test.cmd`，30 个成员和一个省略项均通过 |
 | Real stdio profile regression | PASS on Linux, NOT_RUN on Windows | WSL Ubuntu fixture passed 13 checks including the 30-member profile. Windows direct Python-to-cdx launch was blocked by the current execution policy. |
 | Linux build/test | PASS | `CDX_VERSION=0.7.5`，`sh eng/test-linux.sh`，native Linux ripgrep remains `NOT_RUN` because it is absent. |
-| Package/release | Package PASS, release NOT_RUN | Windows and Linux package gates passed with 73 payload files and 75 SPDX files. Tag publication is still pending. |
+| Package/release | PASS | v0.7.5 workflow `50586181438` passed Windows/Linux, GitHub publication and Gitee source mirroring. Gitee assets were completed by an idempotent repair after an initial upload timeout. Both public releases now have 14 assets. |
 | Fresh Codex client adoption | UNKNOWN | 当前连接未回读新 schema，旧安装目录仍是 v0.7.4 |
 | Provider credential readback | BLOCKED | 当前执行策略不允许在此会话直接运行 token helper |
 
-这份记录不声明已发布 v0.7.5，也不声明模型成本下降。下一步发布必须从干净提交执行 Windows/Linux 包门禁，再用新进程回读 `tool_info` 和 `codex` profile 的 `tools/list`。
+这份记录不声明模型成本下降。v0.7.5 已从干净提交发布，安装版仍需在新客户端进程中回读 `tool_info` 和 `codex` profile 的 `tools/list`。
