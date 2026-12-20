@@ -158,8 +158,11 @@ in native C11.
 status on stderr. Its exit code is 0 for completed, 2 for invalid input or
 an inaccessible request file, and 1 for other execution outcomes. Inspect
 the child exit code and cleanup in the JSON. Supply a short `purpose` on
-every call. Keep secrets out of that field. After each execution, tell
-the user the program, purpose and outcome in the conversation.
+every call. For a single-program call, the purpose is included in the progress
+message and result metadata summary when the caller supplies
+`params._meta.progressToken`. Sequential batches use their ordered program list
+for the progress message. Keep secrets out of that field. After each execution,
+tell the user the program, purpose and outcome in the conversation.
 
 An invalid argument such as a number in `args[1]` gives `validation_error`,
 `started:false` and a field-specific message. Native validation can report

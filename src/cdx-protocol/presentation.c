@@ -461,21 +461,9 @@ void cdx_summary_metadata(const char *summary, cdx_json_output *output) {
     cdx_json_quote(output, summary, strlen(summary)); cdx_json_raw(output, "}");
 }
 
-void cdx_quote_tool_result(cdx_json_output *output, const cdx_json_output *data, const char *call_summary) {
+void cdx_quote_tool_result(cdx_json_output *output, const cdx_json_output *data) {
     static const char limited[] = "{\"status\":\"output_limit\"}";
     const char *body = data->failed || !data->data ? limited : data->data;
     size_t length = body == limited ? sizeof(limited) - 1u : data->size;
-    if (call_summary && length > 2u && body[0] == '{') {
-        cdx_json_output visible;
-        cdx_json_output_init(&visible);
-        cdx_json_raw(&visible, "{\"call_summary\":");
-        cdx_json_quote(&visible, call_summary, strlen(call_summary));
-        cdx_json_raw(&visible, ",");
-        cdx_json_rawn(&visible, body + 1, length - 1u);
-        if (visible.failed) cdx_json_quote(output, body, length);
-        else cdx_json_quote(output, visible.data, visible.size);
-        cdx_json_output_free(&visible);
-        return;
-    }
     cdx_json_quote(output, body, length);
 }

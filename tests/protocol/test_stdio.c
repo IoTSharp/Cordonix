@@ -726,11 +726,7 @@ static int presentation_call(wire_client *client, const char *name, const char *
         number_is(&response, "id", id) && content >= 0 && response.nodes[content].type == CDX_JSON_ARRAY &&
         response.nodes[content].first >= 0 && response.nodes[response.nodes[content].first].next < 0 && wire_tool_data(&response, data) &&
         cdx_json_get(data, 0, "_meta") < 0;
-    if (valid && !strcmp(name, "execute_program")) {
-        int first = data->nodes[0].first;
-        valid = first == cdx_json_get(data, 0, "call_summary") &&
-            string_is(data, 0, "call_summary", response.nodes[node].string);
-    } else if (valid) valid = cdx_json_get(data, 0, "call_summary") < 0;
+    valid = valid && cdx_json_get(data, 0, "call_summary") < 0;
     cdx_json_free(&response); cdx_json_output_free(&request); return valid;
 }
 
@@ -2497,19 +2493,16 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
             int first = steps < 0 ? -1 : data.nodes[steps].first;
             int second = first < 0 ? -1 : data.nodes[first].next;
             int last = second < 0 ? -1 : data.nodes[second].next;
-            int summary = cdx_json_get(&data, first, "call_summary");
             int code = cdx_json_get(&data, first, "exit_code");
             int cleaned = cdx_json_get(&data, second, "cleanup_complete");
             valid = valid && number_is(&data, "count", 3) && number_is(&data, "attempted", success ? 3 : 2) &&
                 number_is(&data, "not_run", success ? 0 : 1) && paths[FIRST].owned &&
                 string_is(&data, first, "status", "completed") && code >= 0 && data.nodes[code].number == 23 &&
-                summary >= 0 && data.nodes[summary].type == CDX_JSON_STRING && strstr(data.nodes[summary].string, "验收退出码") &&
+                cdx_json_get(&data, first, "call_summary") < 0 &&
                 string_is(&data, second, "status", cases[i].status) && cleaned >= 0 && data.nodes[cleaned].boolean &&
                 string_is(&data, last, "status", success ? "completed" : "not_run") && data.nodes[last].next < 0;
             if (success) {
-                int purpose = cdx_json_get(&data, second, "call_summary");
-                valid = valid && purpose >= 0 && data.nodes[purpose].type == CDX_JSON_STRING &&
-                    strstr(data.nodes[purpose].string, "核对字面参数") && strlen(data.nodes[purpose].string) < 512u &&
+                valid = valid && cdx_json_get(&data, second, "call_summary") < 0 &&
                     string_is(&data, second, "stdout", "a,b|q\"uote|$()|") &&
                     string_is(&data, last, "stdout", "--no-pager|--literal-pathspecs|diff|--|-a,b [x]|ok.txt");
             }

@@ -1297,10 +1297,8 @@ static cdx_execution_outcome run_execution(const execution_step *step, cdx_json_
     return outcome;
 }
 
-static void batch_step_value(cdx_json_output *output, unsigned index, const cdx_json_output *value,
-                             const char *summary) {
+static void batch_step_value(cdx_json_output *output, unsigned index, const cdx_json_output *value) {
     cdx_json_raw(output, "{\"index\":"); cdx_json_uint(output, index);
-    cdx_json_raw(output, ",\"call_summary\":"); cdx_json_quote(output, summary, strlen(summary));
     if (value->data && value->size > 0u && value->data[0] == '{') {
         cdx_json_raw(output, ","); cdx_json_rawn(output, value->data + 1u, value->size - 1u);
     } else cdx_json_raw(output, ",\"status\":\"execution_error\"}");
@@ -1394,7 +1392,6 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
     for (index = 0; index < count; ++index, node = json->nodes[node].next) {
         cdx_json_output value = {0};
         cdx_execution_outcome result;
-        char summary[CDX_CALL_SUMMARY_BYTES];
         uint64_t now;
         if (index) cdx_json_raw(output, ",");
         if (!stopped) stopped = line_scan_stopped(cancellation, deadline);
@@ -1406,10 +1403,9 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
         }
         if (plan[index].request.timeout_ms > deadline - now)
             plan[index].request.timeout_ms = (uint32_t)(deadline - now);
-        cdx_summarize_call("execute_program", json, node, summary);
         result = run_execution(&plan[index], &value);
         ++attempted;
-        batch_step_value(output, index, &value, summary);
+        batch_step_value(output, index, &value);
         cdx_json_output_free(&value);
         if (result.failure_kind) {
             failure = result.failure_kind;

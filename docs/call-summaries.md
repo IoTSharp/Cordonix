@@ -22,7 +22,7 @@ Cordonix derives one short Chinese summary from a tool call's existing arguments
 
 The summary describes the requested operation. The existing status, exit code and result fields determine whether it succeeded. Read ranges describe the requested page. The operation result carries the actual returned lines and EOF. Full paths remain available in the original arguments. Calls with only a document ID display that ID.
 
-`execute_program` accepts an optional `purpose` for scripts, custom binaries and opaque API calls. Use it for a short, user-facing reason. For example, a GraphQL request can show `gh.exe：调用 GitHub GraphQL API · 用途：读取上游讨论`. The server displays this as a caller statement alongside the action it recognizes. It flattens line breaks, bounds the text and keeps it out of the child process inputs. The formatter uses selected arguments for recognized commands. GitHub summary extraction skips comment bodies, GraphQL payloads and URL query strings. For a batch that makes externally visible changes, the caller can state the action and target once before the batch so the user sees it while tool rows are collapsed.
+`execute_program` accepts an optional `purpose` for scripts, custom binaries and opaque API calls. Existing clients may omit it for compatibility, while new calls should provide a short, user-facing reason. For a single-program call, the reason is included in the progress message and result metadata summary when the request supplies the standard `params._meta.progressToken`. Sequential batches use their ordered program list for the progress message. For example, a GraphQL request can show `gh.exe：调用 GitHub GraphQL API · 用途：读取上游讨论`. The server displays this as a caller statement alongside the action it recognizes. It flattens line breaks, bounds the text and keeps it out of the child process inputs. The formatter uses selected arguments for recognized commands. GitHub summary extraction skips comment bodies, GraphQL payloads and URL query strings. For a batch that makes externally visible changes, the caller can state the action and target once before the batch so the user sees it while tool rows are collapsed.
 
 ## Result metadata
 
@@ -42,7 +42,7 @@ The MCP `tools/call` result includes presentation metadata.
 }
 ```
 
-The `execute_program` MCP response also puts `call_summary` first in the JSON shown when the result is expanded. Clients can keep parsing the original status and output fields from the same text block. Other tools expose their summary in metadata and progress. CLI `--request` continues to return the operation JSON directly. The formatter uses a 512-byte buffer and truncates on UTF-8 code point boundaries. It derives its text locally from the request.
+The expanded `execute_program` result keeps the original status, exit code, cleanup and output fields without adding a presentation-only summary property. The summary remains available in result metadata and progress. CLI `--request` continues to return the operation JSON directly. The formatter uses a 512-byte buffer and truncates on UTF-8 code point boundaries. It derives its text locally from the request.
 
 ## Progress before execution
 

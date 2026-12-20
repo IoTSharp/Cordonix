@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.7.6 - 2026-12-20
+
+- Removed the presentation-only `call_summary` property from expanded `execute_program` results and ordered batch step results.
+- Kept `purpose` as the caller-visible reason used by progress messages and result metadata summaries.
+
 ## 0.7.5 - 2026-12-20
 
 - Added the `codex` MCP tool profile for ordinary local coding sessions. It advertises 30 typed file, search, Git, process, execution and diagnostic tools while keeping `local-code`, `full` and direct-call validation compatible.
