@@ -1,5 +1,14 @@
 # Cordonix Roadmap
 
+## v0.7.6 execution result projection (2026-12-20)
+
+Expanded `execute_program` results and ordered batch step results keep the
+original execution fields without a presentation-only `call_summary` property.
+`purpose` remains the caller-visible reason used by progress messages and
+result metadata summaries. Windows stable-version local gates pass with
+`CDX_VERSION=0.7.6`. Hosted publication and fresh installed-client adoption
+remain separate release gates.
+
 ## Codex local workflow optimization (2026-12-20)
 
 The source tree now includes a compact `codex` MCP profile for the most common

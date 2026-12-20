@@ -1,5 +1,15 @@
 # Handoff
 
+## v0.7.6 execution result projection (2026-12-20, Asia/Shanghai)
+
+Removed the presentation-only `call_summary` property from expanded
+`execute_program` results and ordered batch step results. The caller
+`purpose` field remains available to progress messages and result metadata.
+The Windows stable-version gate passed with `CDX_VERSION=0.7.6`, including
+the 281-check MCP suite, the 90-check presentation suite and the 83-check
+tool-profile suite. Publication, installation and fresh-client adoption remain
+open until the tagged workflow and local install readback complete.
+
 ## Codex local workflow optimization source batch (2026-12-20, Asia/Shanghai)
 
 The source tree adds the `codex` MCP tool profile for ordinary local coding
