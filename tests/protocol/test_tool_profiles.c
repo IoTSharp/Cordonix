@@ -19,8 +19,8 @@ int main(int argc, char **argv) {
         "list_directory", "resolve_path", "stat", "verify_encoding",
         "read_file", "read_files", "workspace_open", "workspace_read",
         "workspace_edit", "workspace_convert_encoding", "workspace_commit",
-        "workspace_status", "workspace_search", "workspace_close"
-        , "project_facts", "failure_loop", "diagnostic_view"
+        "workspace_status", "workspace_search", "workspace_close",
+        "project_facts", "failure_loop", "diagnostic_view", "batch_read", "read_metadata"
     };
     static const char *const other_tools[] = {
         "ssh", "sftp", "http", "network", "serial", "phone", "screenshot",
@@ -32,7 +32,8 @@ int main(int argc, char **argv) {
         "hash_file", "list_directory", "resolve_path", "stat", "verify_encoding",
         "read_file", "read_files", "workspace_open", "workspace_read", "workspace_edit",
         "workspace_convert_encoding", "workspace_commit", "workspace_status", "workspace_search",
-        "workspace_close", "project_facts", "failure_loop", "diagnostic_view", "copy_file", "move_file"
+        "workspace_close", "project_facts", "failure_loop", "diagnostic_view", "copy_file", "move_file",
+        "batch_read", "read_metadata"
     };
     static const char *const invalid_names[] = {
         "", "Full", "LOCAL-CODE", "local_code", "local-code ", "unknown"
@@ -64,7 +65,7 @@ int main(int argc, char **argv) {
         check(label, cdx_tool_profile_advertises(CDX_TOOL_PROFILE_LOCAL_CODE, local_tools[i]) &&
             cdx_tool_profile_advertises(CDX_TOOL_PROFILE_FULL, local_tools[i]));
     }
-    check("all 31 local-code members checked", i == sizeof(local_tools) / sizeof(local_tools[0]));
+    check("all 33 local-code members checked", i == sizeof(local_tools) / sizeof(local_tools[0]));
     for (i = 0; i < sizeof(other_tools) / sizeof(other_tools[0]) && time(NULL) < deadline; ++i) {
         char label[120];
         (void)snprintf(label, sizeof(label), "local-code omits %s advertisement", other_tools[i]);
@@ -79,7 +80,7 @@ int main(int argc, char **argv) {
             cdx_tool_profile_advertises(CDX_TOOL_PROFILE_LOCAL_CODE, codex_tools[i]) &&
             cdx_tool_profile_advertises(CDX_TOOL_PROFILE_FULL, codex_tools[i]));
     }
-    check("all 30 codex members checked", i == sizeof(codex_tools) / sizeof(codex_tools[0]));
+    check("all 32 codex members checked", i == sizeof(codex_tools) / sizeof(codex_tools[0]));
     check("codex omits data_query", !cdx_tool_profile_advertises(CDX_TOOL_PROFILE_CODEX, "data_query"));
     check("local-code does not advertise an unlisted tool", !cdx_tool_profile_advertises(CDX_TOOL_PROFILE_LOCAL_CODE, "future_tool"));
     check("full keeps future advertisements", cdx_tool_profile_advertises(CDX_TOOL_PROFILE_FULL, "future_tool"));

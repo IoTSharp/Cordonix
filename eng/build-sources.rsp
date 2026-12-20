@@ -35,6 +35,8 @@ src\cdx-protocol\data_query.c
 src\cdx-protocol\discovery.c
 src\cdx-protocol\program_discovery.c
 src\cdx-protocol\file_operations.c
+src\cdx-protocol\batch_read.c
+src\cdx-protocol\metadata.c
 src\cdx-core\file_ops.c
 src\cdx-core\file_ops_win32.c
 src\cdx-protocol\adapters.c

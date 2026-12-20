@@ -379,6 +379,13 @@ void cdx_summarize_call(const char *operation, const cdx_json *json, int argumen
                  cdx_json_get(json, arguments, "start_line") < 0 && cdx_json_get(json, arguments, "line_count") < 0)
             (void)snprintf(range, sizeof(range), " · UTF-8 字节 %u 起，最多 %u 字节", number_arg(json, arguments, "offset", 0), number_arg(json, arguments, "limit", 32768));
         else (void)snprintf(range, sizeof(range), " · 第 %u～%u 行", first, first + (count ? count - 1u : 0u));
+    } else if (!strcmp(operation, "read_metadata")) {
+        action = "读取文件元数据";
+    } else if (!strcmp(operation, "batch_read")) {
+        int node = first_arg(json, arguments, "operations");
+        for (count = 0; node >= 0 && count < 16u; ++count) node = json->nodes[node].next;
+        target[0] = 0;
+        (void)snprintf(fallback, sizeof(fallback), "组合只读查询 %u%s 项", count, node >= 0 ? "+" : "");
     } else if (!strcmp(operation, "read_files")) {
         int file = first_arg(json, arguments, "files"), node = file;
         for (count = 0; node >= 0 && count < 32u; ++count) node = json->nodes[node].next;

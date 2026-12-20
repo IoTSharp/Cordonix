@@ -52,7 +52,8 @@ static const struct {
     {"move_file", CDX_TOOL_PROFILE_CODEX}, {"find_files", CDX_TOOL_PROFILE_CODEX},
     {"find_program", CDX_TOOL_PROFILE_CODEX}, {"stat", CDX_TOOL_PROFILE_CODEX},
     {"project_facts", CDX_TOOL_PROFILE_CODEX}, {"failure_loop", CDX_TOOL_PROFILE_CODEX},
-    {"diagnostic_view", CDX_TOOL_PROFILE_CODEX}
+    {"diagnostic_view", CDX_TOOL_PROFILE_CODEX}, {"batch_read", CDX_TOOL_PROFILE_CODEX},
+    {"read_metadata", CDX_TOOL_PROFILE_CODEX}
 };
 
 #define TOOL_COUNT (sizeof(registry) / sizeof(registry[0]))

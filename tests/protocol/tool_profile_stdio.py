@@ -21,7 +21,7 @@ LOCAL_CODE = frozenset((
     "resolve_path", "stat", "verify_encoding", "read_file", "read_files",
     "workspace_open", "workspace_read", "workspace_edit", "workspace_convert_encoding",
     "workspace_commit", "workspace_status", "workspace_search", "workspace_close",
-    "project_facts", "failure_loop", "diagnostic_view",
+    "project_facts", "failure_loop", "diagnostic_view", "batch_read", "read_metadata",
 ))
 
 CODEX = frozenset((
@@ -31,6 +31,7 @@ CODEX = frozenset((
     "read_file", "read_files", "workspace_open", "workspace_read", "workspace_edit",
     "workspace_convert_encoding", "workspace_commit", "workspace_status", "workspace_search",
     "workspace_close", "project_facts", "failure_loop", "diagnostic_view", "copy_file", "move_file",
+    "batch_read", "read_metadata",
 ))
 
 
@@ -95,9 +96,9 @@ def main() -> int:
                 lists[label] = tools
                 members = tool_map(tools)
                 if profile is None:
-                    check(receipt, "default advertises the 39-tool surface", len(members) == 39)
+                    check(receipt, "default advertises the 41-tool surface", len(members) == 41)
                 if profile == "local-code":
-                    check(receipt, "local-code has exactly the 31 specified members", set(members) == LOCAL_CODE,
+                    check(receipt, "local-code has exactly the 33 specified members", set(members) == LOCAL_CODE,
                           {"missing": sorted(LOCAL_CODE - members.keys()), "extra": sorted(members.keys() - LOCAL_CODE)})
                     full = tool_map(lists["full"])
                     check(receipt, "every retained schema object equals full", all(tool == full.get(name) for name, tool in members.items()))
@@ -117,7 +118,7 @@ def main() -> int:
                     check(receipt, "unknown tool retains JSON-RPC validation", error.get("code") == -32602 and
                           error.get("message") == "Unknown tool")
                 if profile == "codex":
-                    check(receipt, "codex has exactly the 30 coding members", set(members) == CODEX,
+                    check(receipt, "codex has exactly the 32 coding members", set(members) == CODEX,
                           {"missing": sorted(CODEX - members.keys()), "extra": sorted(members.keys() - CODEX)})
                     check(receipt, "codex is a strict subset of local-code",
                           set(members) < set(tool_map(lists["local-code"])))

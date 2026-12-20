@@ -63,6 +63,7 @@ files="$files docs/release-notes.md"
 files="$files docs/context-efficiency-plan-2026-11-12.zh-CN.md"
 files="$files docs/codex-optimization-2026-12-20.zh-CN.md"
 files="$files docs/single-document-edit-batches.md"
+files="$files docs/combined-reads.md docs/execution-assertions.md docs/file-metadata.md"
 printf '%s\n' $files | sort > "$task_root/payload-list.txt"
 for name in $files; do
     source="$root/$name"

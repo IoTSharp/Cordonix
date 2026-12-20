@@ -1,5 +1,7 @@
 # Cordonix
 
+**Cordonix 0.8.0** · [Combine read-only queries](docs/combined-reads.md), [inspect ZIPs and .NET assemblies](docs/file-metadata.md), [assert Git output and allocate batch budgets](docs/execution-assertions.md) or [preserve mixed line endings](docs/single-document-edit-batches.md). Check the connected schemas before using these additions with an installed release.
+
 The native C11 CLI now supports [receipt summaries and strict per-stream decoding](docs/mcp-tool-guide.md#output-encoding-and-process-failures).
 Choose one declared encoding for each execution and check the process result and each stream separately before considering any retry.
 
@@ -66,7 +68,7 @@ WinGet distribution is being submitted as `IoTSharp.Cordonix`. See [the WinGet g
 
 Verified release: [GitHub v0.4.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.4.1) / [Gitee v0.4.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.4.1), from clean source `d8a67cf`. It adds daily background update checks, complete MCP tool guidance and precise `create_file` argument diagnostics. All 12 asset pairs match across both hosts; original archives pass exact-tag signing verification and tampered copies fail. See the [release notes](docs/release-notes.md) and [acceptance receipts](HANDOFF.md). The following 0.3.1 record is the prior verified baseline.
 
-All 39 MCP tools and their named input properties have usage descriptions. The [tool guide](docs/mcp-tool-guide.md) explains selection, defaults, conditional fields and memory/disk boundaries; the real MCP suite checks description coverage before release.
+All 41 MCP tools and their named input properties have usage descriptions. The [tool guide](docs/mcp-tool-guide.md) explains selection, defaults, conditional fields and memory/disk boundaries; the real MCP suite checks description coverage before release.
 
 Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releases/tag/v0.3.1) and [Gitee](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.3.1), from clean source `0c50aab`. All 12 uploaded assets match across both hosts; four original archives pass exact-tag OIDC verification and four tampered copies fail. Downloaded Windows/Linux binaries expose all 34 MCP tools and pass 165/166 real protocol checks respectively, plus the patch regressions. Current evidence is in [HANDOFF.md](HANDOFF.md); installed-client adoption remains separate, and v0.3.0/v0.2.0 assets are preserved. WinGet submissions remain subject to Microsoft's separate validation and review.
 
@@ -79,9 +81,9 @@ Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releas
 
 The current source implements explicit `full` (default), `local-code` and `codex` MCP tool profiles,
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
-context-efficiency harness. Start `cdx --mcp --tool-profile full` for all 39 tools.
-Use `local-code` for 31 local tools or `codex` for 30 without `data_query`.
-On the current development build, compare the `tool_profile` and `advertised_tools`
+context-efficiency harness. Start `cdx --mcp --tool-profile full` for all 41 tools.
+Use `local-code` for 33 local tools or `codex` for 32 without `data_query`.
+On 0.8.0, compare the `tool_profile` and `advertised_tools`
 from MCP `tool_info` with the tools visible to the agent. Inspect the relevant
 signatures before calling them. Profiles control discovery only.
 See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
@@ -116,7 +118,7 @@ Cordonix is a development MVP. Windows has first-party Codex usage evidence; Lin
 |---|---|---|
 | Windows process core | 35 checks passed locally, including isolated child environments | Broader application and long-running workload coverage continues |
 | Encoding and memory document core | 36 core checks plus 25 integration/encoding edge checks passed locally | External tools read disk; they do not see uncommitted memory revisions |
-| CLI and MCP | `full` advertises 39 tools by default, `local-code` offers 31 and `codex` offers 30. See HANDOFF.md for the integration checks. | Installed-client adoption, protocol migration and Codex UI rendering have separate gates |
+| CLI and MCP | `full` advertises 41 tools by default, `local-code` offers 33 and `codex` offers 32. See HANDOFF.md for the integration checks. | Installed-client adoption, protocol migration and Codex UI rendering have separate gates |
 | Native SSH client | Windows loopback protocol 27/27; repeated on an AddressSanitizer client; static libssh2 with CNG | Deployed bastions NOT_RUN; Linux SSH NOT_SUPPORTED; current backend excludes Ed25519 |
 | New text files | 20 native checks on each platform plus eight shared MCP checks | Existing paths are never overwritten and parent directories must exist |
 | Linux | Earlier CI evidence includes 276 checks with full Git/rg adapters; the October 31 WSL rerun passed 102 MCP checks and 17/17 Git adapter checks while marking rg `NOT_RUN` because native rg is absent | Model-backed Linux Codex calls still need authentication. Other distributions and longer soak are separate |
@@ -191,6 +193,8 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 | `workspace_read` | Read the memory revision by byte/line range, last N lines or complete decoded text |
 | `read_file` | Read a fresh disk snapshot by path and encoding, using a line range, tail or raw text |
 | `read_files` | Read 1–32 disk files under one deadline and explicit text/output budgets, preserving individual outcomes and optional per-item names |
+| `batch_read` | Combine up to 16 independent local reads and preserve each result |
+| `read_metadata` | Page a ZIP directory or inspect a managed PE assembly and its version resources |
 | `workspace_edit` | Preview or apply an exact memory-only replacement with SHA/count preconditions |
 | `workspace_convert_encoding` | Preview or perform lossless UTF-8/UTF-16/CP936 conversion in memory |
 | `workspace_commit` | Validate the current disk revision and commit one document |

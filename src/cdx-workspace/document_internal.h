@@ -15,6 +15,9 @@ cdx_encoding cdx_detect_encoding(const unsigned char *bytes, size_t length,
 cdx_eol cdx_detect_eol(const char *text, size_t length);
 int cdx_read_file(const cdx_path_char *path, unsigned char **bytes,
                   size_t *length, cdx_file_version *version);
+#define CDX_BINARY_MAX_BYTES (64u * 1024u * 1024u)
+int cdx_read_file_bounded(const cdx_path_char *path, unsigned char **bytes, size_t *length,
+                          cdx_file_version *version, size_t limit, uint64_t deadline, cdx_cancel_handle cancel);
 int cdx_same_version(const cdx_file_version *left, const cdx_file_version *right);
 
 #endif

@@ -8,23 +8,31 @@
 #include <string.h>
 
 int cdx_read_file(const wchar_t *path, unsigned char **bytes, size_t *length, cdx_file_version *version) {
+    return cdx_read_file_bounded(path, bytes, length, version, CDX_DOCUMENT_MAX_BYTES, GetTickCount64() + 15000u, NULL);
+}
+
+int cdx_read_file_bounded(const wchar_t *path, unsigned char **bytes, size_t *length,
+                          cdx_file_version *version, size_t limit, uint64_t deadline, cdx_cancel_handle cancel) {
     HANDLE handle;
     BY_HANDLE_FILE_INFORMATION info;
     LARGE_INTEGER file_size;
     DWORD read_count;
     unsigned char *buffer = NULL;
     size_t size = 0, capacity, iteration;
-    ULONGLONG deadline = GetTickCount64() + 15000u;
+    if (limit > CDX_BINARY_MAX_BYTES) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     handle = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (handle == INVALID_HANDLE_VALUE) return 0;
     if (!GetFileInformationByHandle(handle, &info) || !GetFileSizeEx(handle, &file_size)) { CloseHandle(handle); return 0; }
-    if (file_size.QuadPart < 0 || (unsigned long long)file_size.QuadPart > CDX_DOCUMENT_MAX_BYTES) { CloseHandle(handle); SetLastError(ERROR_FILE_TOO_LARGE); return 0; }
+    if (file_size.QuadPart < 0 || (unsigned long long)file_size.QuadPart > limit) { CloseHandle(handle); SetLastError(ERROR_FILE_TOO_LARGE); return 0; }
     if (info.nNumberOfLinks != 1u || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) { CloseHandle(handle); SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     capacity = (size_t)file_size.QuadPart + 1u;
     buffer = (unsigned char *)malloc(capacity);
     if (!buffer) { CloseHandle(handle); return 0; }
-    for (iteration = 0; iteration <= CDX_DOCUMENT_MAX_BYTES / 65536u + 1u && GetTickCount64() < deadline; ++iteration) {
+    for (iteration = 0; iteration <= limit / 65536u + 1u && GetTickCount64() < deadline; ++iteration) {
         DWORD requested = capacity - size < 65536u ? (DWORD)(capacity - size) : 65536u;
+        if (cancel && WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0) {
+            cdx_free_bytes(&buffer); CloseHandle(handle); SetLastError(ERROR_CANCELLED); return 0;
+        }
         if (!ReadFile(handle, buffer + size, requested, &read_count, NULL)) { cdx_free_bytes(&buffer); CloseHandle(handle); return 0; }
         if (read_count == 0) break;
         size += read_count;

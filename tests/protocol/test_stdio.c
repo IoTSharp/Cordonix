@@ -772,6 +772,10 @@ static int execution_template_schema(const cdx_json *json, int schema) {
     int step_fields = cdx_json_get(json, item, "properties");
     int extra = cdx_json_get(json, item, "additionalProperties");
     return cdx_json_get(json, schema, "required") < 0 && string_is(json, steps, "type", "array") &&
+        string_is(json, cdx_json_get(json, fields, "auto_output_budget"), "type", "boolean") &&
+        string_is(json, cdx_json_get(json, fields, "expect_stdout_line"), "type", "string") &&
+        string_is(json, cdx_json_get(json, step_fields, "expect_stdout_line"), "type", "string") &&
+        cdx_json_get(json, step_fields, "auto_output_budget") < 0 &&
         minimum >= 0 && json->nodes[minimum].number == 1 && maximum >= 0 && json->nodes[maximum].number == 8 &&
         extra >= 0 && json->nodes[extra].type == CDX_JSON_BOOL && !json->nodes[extra].boolean &&
         cdx_json_get(json, step_fields, "steps") < 0 &&
@@ -1099,6 +1103,61 @@ static int page_is(const cdx_json *json, const char *text, unsigned start, unsig
         bool_is(json, "eof", eof) && bool_is(json, "truncated", truncated) &&
         string_is(json, 0, "source", source) && hash >= 0 && json->nodes[hash].type == CDX_JSON_STRING &&
         strlen(json->nodes[hash].string) == 64;
+}
+
+static void mixed_edit_cases(wire_client *client) {
+    static const char original[] = "old\r\ndrop\nkeep\r\n";
+    line_fixture *fixture = (line_fixture *)calloc(1, sizeof(*fixture));
+    cdx_json data;
+    char arguments[512], hash[65];
+    int valid, node;
+    unsigned long long document_id = 0;
+    if (!fixture) { record("mixed edit fixture allocated", 0); return; }
+    if (!create_line_fixture(fixture, 6800, original, sizeof(original) - 1u)) {
+        record("mixed edit fixture created", 0);
+        goto done;
+    }
+    valid = call_file_tool(client, "workspace_open", fixture, "", 6800, &data);
+    node = valid ? cdx_json_get(&data, 0, "document_id") : -1;
+    if (node >= 0 && data.nodes[node].type == CDX_JSON_NUMBER) document_id = (unsigned long long)data.nodes[node].number;
+    node = valid ? cdx_json_get(&data, 0, "memory_sha256") : -1;
+    valid = valid && document_id && node >= 0 && data.nodes[node].type == CDX_JSON_STRING && strlen(data.nodes[node].string) == 64;
+    if (valid) memcpy(hash, data.nodes[node].string, sizeof(hash));
+    cdx_json_free(&data);
+    if (!valid) { record("mixed edit opens current revision", 0); goto done; }
+    (void)snprintf(arguments, sizeof(arguments),
+        "{\"document_id\":%llu,\"expected_sha256\":\"%s\",\"old\":\"old\",\"new\":\"new\"}", document_id, hash);
+    record("MCP mixed edit requires opt-in", tool_result_is_error(client, "workspace_edit", arguments, 6801, "mixed_eol"));
+    (void)snprintf(arguments, sizeof(arguments),
+        "{\"document_id\":%llu,\"expected_sha256\":\"%s\",\"old\":\"old\",\"new\":\"new\",\"preserve_mixed_eol\":1}", document_id, hash);
+    record("MCP mixed edit flag requires a boolean", tool_result_is_error(client, "workspace_edit", arguments, 6802, "validation_error"));
+    (void)snprintf(arguments, sizeof(arguments),
+        "{\"document_id\":%llu,\"expected_sha256\":\"%s\",\"old\":\"old\",\"new\":\"new\",\"preserve_mixed_eol\":true}", document_id, hash);
+    valid = tool_call(client, "workspace_edit", arguments, 6803, &data);
+    record("MCP mixed single edit previews", valid && string_is(&data, 0, "status", "preview") &&
+           string_is(&data, 0, "memory_sha256", hash) && bool_is(&data, "dirty_in_memory", 0));
+    cdx_json_free(&data);
+    (void)snprintf(arguments, sizeof(arguments),
+        "{\"document_id\":%llu,\"expected_sha256\":\"%s\",\"preserve_mixed_eol\":true,\"dry_run\":false,"
+        "\"edits\":[{\"old\":\"old\",\"new\":\"new\"},{\"old\":\"drop\\n\",\"new\":\"\"}]}", document_id, hash);
+    valid = tool_call(client, "workspace_edit", arguments, 6804, &data);
+    record("MCP mixed batch applies in memory", valid && string_is(&data, 0, "status", "ok") &&
+           number_is(&data, "completed_edits", 2) && bool_is(&data, "dirty_in_memory", 1) && file_equals(fixture->path, original));
+    cdx_json_free(&data);
+    (void)snprintf(arguments, sizeof(arguments), "{\"document_id\":%llu,\"raw\":true}", document_id);
+    valid = tool_call(client, "workspace_read", arguments, 6805, &data);
+    record("MCP mixed batch updates EOL metadata", valid && string_is(&data, 0, "text", "new\r\nkeep\r\n") &&
+           string_is(&data, 0, "eol", "crlf"));
+    cdx_json_free(&data);
+done:
+    if (document_id) {
+        (void)snprintf(arguments, sizeof(arguments), "{\"document_id\":%llu,\"discard\":true}", document_id);
+        valid = tool_call(client, "workspace_close", arguments, 6806, &data);
+        record("MCP mixed edit discard preserves disk", valid && string_is(&data, 0, "status", "ok") && file_equals(fixture->path, original));
+        cdx_json_free(&data);
+    }
+    remove_line_fixture(fixture);
+    free(fixture);
 }
 
 static void line_read_cases(wire_client *client) {
@@ -2209,6 +2268,8 @@ static int remove_git_fixture(line_fixture *root, unsigned depth, unsigned *budg
     return ok;
 }
 
+static void git_assertion_cases(wire_client *client, const char *git, const line_fixture *root);
+
 static void first_call_cases(wire_client *client, const char *git, int pilot) {
     static const char *const files[] = {"-中文, A[1].txt", "-中文, A1.txt"};
     static const struct { const char *name, *options; } steps[] = {
@@ -2276,6 +2337,7 @@ static void first_call_cases(wire_client *client, const char *git, int pilot) {
         if (task) ++succeeded;
     }
     record("MCP first-call corpus complete within deadline", i == limit);
+    if (i == limit && !pilot) git_assertion_cases(client, git, paths);
 cleanup:
     printf("{\"first_call\":{\"passed\":%u,\"attempted\":%u},\"retries\":0}\n", succeeded, attempted);
     record("MCP first-call repository removed", remove_git_fixture(paths, 6, &budget, GetTickCount64() + 5000));
@@ -2284,6 +2346,12 @@ cleanup:
 
 static void execution_validation_cases(wire_client *client, int pilot) {
     static const struct { const char *args, *detail; } cases[] = {
+        {"{\"program\":\"git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":null}", "expect_stdout_line must be a string without CR or LF"},
+        {"{\"program\":\"git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":\"a\\nb\"}", "expect_stdout_line must be a string without CR or LF"},
+        {"{\"program\":\"git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":\"a\\r\"}", "expect_stdout_line must be a string without CR or LF"},
+        {"{\"program\":\"other-git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":\"\"}", "expect_stdout_line requires git or git.exe"},
+        {"{\"args\":[],\"auto_output_budget\":false}", "auto_output_budget requires steps"},
+        {"{\"steps\":[{}],\"auto_output_budget\":1}", "auto_output_budget must be a boolean"},
         {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_limit_bytes\":262145}", "output_limit_bytes must be an integer in 1..262144"},
         {"{\"program\":false}", "program must be an absolute executable path string"},
         {"{\"program\":\"x\",\"cwd\":null}", "cwd must be an absolute directory path string"},
@@ -2402,6 +2470,62 @@ static void execution_step(cdx_json_output *args, const char *program, const cha
     cdx_json_raw(args, "}");
 }
 
+static void git_assertion_cases(wire_client *client, const char *git, const line_fixture *root) {
+    cdx_json_output args;
+    cdx_json data = {0};
+    line_fixture *capture = (line_fixture *)calloc(1, sizeof(*capture));
+    const char *cwd = root->utf8_path;
+    int valid, steps, first, second, third, fourth;
+    if (!capture || !filesystem_child(capture, root, "guard.capture") || !fixture_absent(capture)) {
+        record("MCP Git assertion fixture setup", 0);
+        free(capture);
+        return;
+    }
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"timeout_ms\":5000,\"auto_output_budget\":true,\"steps\":[");
+    execution_step(&args, git, cwd, "\"args\":[\"rev-parse\",\"--is-inside-work-tree\"],\"expect_stdout_line\":\"true\"", NULL);
+    cdx_json_raw(&args, ",");
+    execution_step(&args, git, cwd, "\"template\":{\"kind\":\"git_diff\",\"staged\":true},\"expect_stdout_line\":\"\"", NULL);
+    cdx_json_raw(&args, ",");
+    execution_step(&args, git, cwd, "\"args\":[\"rev-parse\",\"HEAD\"],\"expect_stdout_line\":\"stale\"", NULL);
+    cdx_json_raw(&args, ",");
+    execution_step(&args, git, cwd, "\"args\":[\"rev-parse\",\"HEAD\"]", capture);
+    cdx_json_raw(&args, "]}");
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 3910, &data);
+    steps = cdx_json_get(&data, 0, "steps");
+    first = steps < 0 ? -1 : data.nodes[steps].first;
+    second = first < 0 ? -1 : data.nodes[first].next;
+    third = second < 0 ? -1 : data.nodes[second].next;
+    fourth = third < 0 ? -1 : data.nodes[third].next;
+    record("MCP real Git accepts LF and empty staged diff, stale HEAD prevents capture", valid &&
+        string_is(&data, 0, "status", "assertion_failed") && string_is(&data, 0, "failure_kind", "assertion_failed") &&
+        number_is(&data, "attempted", 3) && number_is(&data, "not_run", 1) &&
+        string_is(&data, first, "status", "completed") && string_is(&data, second, "status", "completed") &&
+        string_is(&data, third, "status", "assertion_failed") && string_is(&data, third, "process_status", "completed") &&
+        string_is(&data, fourth, "status", "not_run") && fixture_absent(capture));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+
+    cdx_json_output_init(&args);
+    execution_step(&args, git, cwd,
+        "\"args\":[\"log\",\"-1\",\"--format=format:line%x20%x0d%x0a\"],\"timeout_ms\":3000,"
+        "\"expect_stdout_line\":\"line \",\"result_mode\":\"summary\",\"summary_tail_bytes\":1", capture);
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 3911, &data);
+    record("MCP Git compares the complete line before projection and preserves space before CRLF", valid &&
+        string_is(&data, 0, "status", "completed") && string_is(&data, 0, "result_mode", "summary") &&
+        bool_is(&data, "summary_truncated", 1) && !fixture_absent(capture));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+    free(capture); /* remove_git_fixture owns the whole directory. */
+
+    cdx_json_output_init(&args);
+    execution_step(&args, git, cwd,
+        "\"args\":[\"log\",\"-1\",\"--format=format:line%x0a%x0a\"],\"timeout_ms\":3000,\"expect_stdout_line\":\"line\"", NULL);
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 3912, &data);
+    record("MCP Git does not strip a second line ending", valid && number_is(&data, "exit_code", 0) &&
+        string_is(&data, 0, "status", "assertion_failed") && string_is(&data, 0, "failure_kind", "assertion_failed") &&
+        string_is(&data, 0, "process_status", "completed") && bool_is(&data, "cleanup_complete", 1));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+}
+
 static int cancel_second_step(wire_client *client, const char *args, const line_fixture *first, cdx_json *data) {
     static const char cancel[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3999}}\n";
     cdx_json response = {0};
@@ -2416,9 +2540,15 @@ static int cancel_second_step(wire_client *client, const char *args, const line_
     return valid;
 }
 
+static int step_limit_is(const cdx_json *data, int step, unsigned limit) {
+    int field = cdx_json_get(data, step, "effective_output_limit_bytes");
+    return field >= 0 && data->nodes[field].type == CDX_JSON_NUMBER && data->nodes[field].number == (double)limit;
+}
+
 static void execution_batch_cases(wire_client *client, const char *fixture) {
     enum { ROOT, GIT, FIRST, LAST, MISSING, PATHS };
-    enum input { NORMAL, TOP_ENCODING, MISSING_EXE, MISSING_CWD, RELATIVE_CWD };
+    enum input { NORMAL, TOP_ENCODING, MISSING_EXE, MISSING_CWD, RELATIVE_CWD,
+                 AUTO_SHARE, AUTO_REJECT, AUTO_FAIL, AUTO_TRUNCATED };
     static const struct { const char *label, *options, *status; unsigned timeout; enum input input; } cases[] = {
         {"ordered argv, long UTF-8 purpose and template",
          "\"args\":[\"a,b\",\"q\\\"uote\",\"$()\",\"\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},"
@@ -2436,6 +2566,19 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
         {"step purpose type", "\"args\":[],\"purpose\":42", "validation_error", 4000, NORMAL},
         {"step environment name", "\"args\":[],\"env\":{\"BAD=NAME\":\"value\"}", "validation_error", 4000, NORMAL},
         {"aggregate byte budget", "\"args\":[],\"output_limit_bytes\":262144", "validation_error", 4000, NORMAL},
+        {"automatic budget retains explicit limits and shares the odd byte in order",
+         "\"args\":[\"a,b\",\"q\\\"uote\",\"$()\",\"\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},"
+         "\"expect_stdout_line\":\"a,b|q\\\"uote|$()|\",\"output_limit_bytes\":210001", "completed", 4000, AUTO_SHARE},
+        {"automatic budget leaves at least one byte per omitted limit before launch",
+         "\"args\":[],\"output_limit_bytes\":262143", "validation_error", 4000, AUTO_REJECT},
+        {"Git trailing space mismatch stops later captures and preserves their budgets",
+         "\"args\":[\"line \"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},\"expect_stdout_line\":\"line\"",
+         "assertion_failed", 4000, AUTO_FAIL},
+        {"Git matching prefix at output limit cannot satisfy the assertion",
+         "\"args\":[\"lineX\"],\"env\":{\"CDX_TEST_ARGV_ONLY\":\"1\"},\"expect_stdout_line\":\"line\",\"output_limit_bytes\":4",
+         "output_limit", 4000, AUTO_TRUNCATED},
+        {"automatic budget flag is batch-only", "\"args\":[],\"auto_output_budget\":true", "validation_error", 4000, NORMAL},
+        {"late non-Git assertion blocks all launches", "\"args\":[],\"expect_stdout_line\":\"x\"", "validation_error", 4000, NORMAL},
         {"invalid working directory", "\"args\":[]", "validation_error", 4000, RELATIVE_CWD},
         {"missing absolute executable", "\"args\":[]", "validation_error", 4000, MISSING_EXE},
         {"missing absolute working directory", "\"args\":[]", "validation_error", 4000, MISSING_CWD},
@@ -2459,8 +2602,9 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
         cdx_json_output args;
         cdx_json data = {0};
         int valid, success = !strcmp(cases[i].status, "completed");
+        int automatic = cases[i].input >= AUTO_SHARE;
         const char *cwd = paths[ROOT].utf8_path;
-        const char *program = success ? paths[GIT].utf8_path : fixture;
+        const char *program = success || automatic ? paths[GIT].utf8_path : fixture;
         const char *step_cwd = cwd;
         if (cases[i].input == MISSING_EXE) program = paths[MISSING].utf8_path;
         if (cases[i].input == MISSING_CWD) step_cwd = paths[MISSING].utf8_path;
@@ -2468,6 +2612,7 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
         cdx_json_output_init(&args);
         cdx_json_raw(&args, "{\"timeout_ms\":"); cdx_json_uint(&args, cases[i].timeout);
         if (cases[i].input == TOP_ENCODING) cdx_json_raw(&args, ",\"output_encoding\":\"utf-8-cp936-lines\"");
+        if (automatic) cdx_json_raw(&args, ",\"auto_output_budget\":true");
         cdx_json_raw(&args, ",\"steps\":[");
         execution_step(&args, fixture, cwd, "\"args\":[\"exit23\"],\"expected_exit_codes\":[23],\"purpose\":\"验收退出码\"", &paths[FIRST]);
         cdx_json_raw(&args, ",");
@@ -2488,6 +2633,8 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
             valid = valid && !paths[FIRST].owned && bool_is(&data, "started", 0) &&
                 (i != 1 || (message >= 0 && data.nodes[message].type == CDX_JSON_STRING &&
                     strstr(data.nodes[message].string, "steps[1].args[1]")));
+            if (cases[i].input == AUTO_REJECT) valid = valid && message >= 0 &&
+                data.nodes[message].type == CDX_JSON_STRING && strstr(data.nodes[message].string, "Reduce explicit limits");
         } else {
             int steps = cdx_json_get(&data, 0, "steps");
             int first = steps < 0 ? -1 : data.nodes[steps].first;
@@ -2501,6 +2648,17 @@ static void execution_batch_cases(wire_client *client, const char *fixture) {
                 cdx_json_get(&data, first, "call_summary") < 0 &&
                 string_is(&data, second, "status", cases[i].status) && cleaned >= 0 && data.nodes[cleaned].boolean &&
                 string_is(&data, last, "status", success ? "completed" : "not_run") && data.nodes[last].next < 0;
+            if (automatic) valid = valid && bool_is(&data, "auto_output_budget", 1);
+            else valid = valid && cdx_json_get(&data, 0, "auto_output_budget") < 0 &&
+                cdx_json_get(&data, first, "effective_output_limit_bytes") < 0;
+            if (cases[i].input == AUTO_SHARE) valid = valid && step_limit_is(&data, first, 26072) &&
+                step_limit_is(&data, second, 210001) && step_limit_is(&data, last, 26071);
+            if (cases[i].input == AUTO_FAIL) valid = valid && step_limit_is(&data, first, 87382) &&
+                step_limit_is(&data, second, 87381) && step_limit_is(&data, last, 87381) &&
+                string_is(&data, second, "failure_kind", "assertion_failed") &&
+                string_is(&data, second, "process_status", "completed");
+            if (cases[i].input == AUTO_TRUNCATED) valid = valid && step_limit_is(&data, second, 4) &&
+                string_is(&data, second, "failure_kind", "output_limit");
             if (success) {
                 valid = valid && cdx_json_get(&data, second, "call_summary") < 0 &&
                     string_is(&data, second, "stdout", "a,b|q\"uote|$()|") &&
@@ -2995,7 +3153,75 @@ cleanup:
     }
 }
 
-enum { FULL_PROFILE_TOOLS = 39 };
+#include "metadata_cases.h"
+
+static void combined_read_cases(wire_client *client, int pilot) {
+    line_fixture *fixture;
+    cdx_json data;
+    cdx_json_output args = {0};
+    int valid, array, first, second, third;
+    char bytes[1800];
+    valid = tool_call(client, "batch_read",
+        "{\"operations\":[{\"name\":\"clock\",\"operation\":\"current_time\",\"arguments\":{}}]}", 8300, &data);
+    record("batch_read accepts one read", valid && number_is(&data, "completed", 1) &&
+        number_is(&data, "not_run", 0) && string_is(&data, 0, "status", "ok"));
+    cdx_json_free(&data);
+    if (pilot) return;
+    record("batch_read blocks later writes before dispatch", tool_result_is_error(client, "batch_read",
+        "{\"operations\":[{\"operation\":\"current_time\",\"arguments\":{}},"
+        "{\"operation\":\"create_file\",\"arguments\":{}}]}", 8301, "validation_error"));
+    record("batch_read blocks nested batches", tool_result_is_error(client, "batch_read",
+        "{\"operations\":[{\"operation\":\"batch_read\",\"arguments\":{}}]}", 8302, "validation_error"));
+    record("batch_read rejects a different program for Git status", tool_result_is_error(client, "batch_read",
+        "{\"operations\":[{\"operation\":\"git_status\",\"arguments\":{\"program\":\"/bin/echo\"}}]}", 8303, "validation_error"));
+    fixture = (line_fixture *)calloc(1, sizeof(*fixture));
+    memset(bytes, 'x', sizeof(bytes));
+    memcpy(bytes, "a\n", 2);
+    if (!fixture || !create_line_fixture(fixture, 8304, bytes, sizeof(bytes))) {
+        record("batch_read fixture", 0);
+        if (fixture) { remove_line_fixture(fixture); free(fixture); }
+        return;
+    }
+    cdx_json_raw(&args, "{\"operations\":[{\"operation\":\"read_file\",\"name\":\"line\",\"arguments\":{\"line_count\":1,\"path\":");
+    cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+    cdx_json_raw(&args, "}},{\"operation\":\"stat\",\"arguments\":{\"timeout_ms\":3000,\"path\":");
+    cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+    cdx_json_raw(&args, "}},{\"operation\":\"hash_file\",\"arguments\":{\"path\":");
+    cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+    cdx_json_raw(&args, "}}]}");
+    valid = tool_call(client, "batch_read", args.data, 8304, &data);
+    array = cdx_json_get(&data, 0, "results");
+    first = array < 0 ? -1 : data.nodes[array].first;
+    second = first < 0 ? -1 : data.nodes[first].next;
+    third = second < 0 ? -1 : data.nodes[second].next;
+    record("batch_read preserves labels and heterogeneous results in order",
+        valid && number_is(&data, "count", 3) && number_is(&data, "failed", 0) &&
+        string_is(&data, first, "name", "line") &&
+        string_is(&data, cdx_json_get(&data, first, "result"), "text", "a\n") &&
+        string_is(&data, cdx_json_get(&data, second, "result"), "type", "file") &&
+        cdx_json_get(&data, cdx_json_get(&data, third, "result"), "sha256") >= 0);
+    cdx_json_free(&data); cdx_json_output_free(&args);
+    valid = tool_call(client, "batch_read",
+        "{\"operations\":[{\"operation\":\"read_file\",\"arguments\":{\"path\":false}},"
+        "{\"operation\":\"current_time\",\"arguments\":{}}]}", 8305, &data);
+    record("batch_read isolates invalid reader arguments", valid && string_is(&data, 0, "status", "partial") &&
+        number_is(&data, "failed", 1) && number_is(&data, "completed", 2) && number_is(&data, "not_run", 0));
+    cdx_json_free(&data);
+    cdx_json_raw(&args, "{\"max_output_bytes\":1024,\"operations\":[{\"operation\":\"read_file\",\"arguments\":{\"raw\":true,\"path\":");
+    cdx_json_quote(&args, fixture->utf8_path, strlen(fixture->utf8_path));
+    cdx_json_raw(&args, "}},{\"operation\":\"current_time\",\"arguments\":{}}]}");
+    valid = tool_call(client, "batch_read", args.data, 8306, &data);
+    array = cdx_json_get(&data, 0, "results");
+    first = array < 0 ? -1 : data.nodes[array].first;
+    second = first < 0 ? -1 : data.nodes[first].next;
+    record("batch_read preserves budget and skipped items", valid && string_is(&data, 0, "status", "output_limit") &&
+        string_is(&data, first, "status", "output_limit") && string_is(&data, second, "status", "not_run") &&
+        number_is(&data, "completed", 1) && number_is(&data, "not_run", 1));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+    remove_line_fixture(fixture); free(fixture);
+}
+
+enum { FULL_PROFILE_TOOLS = 41 };
 
 static int advertised_tools_match(const cdx_json *info, const cdx_json *list, int tools, int pilot) {
     int names = cdx_json_get(info, 0, "advertised_tools"), item;
@@ -3091,7 +3317,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
         }
-        record(pilot ? "MCP first tool exposes a title" : "MCP thirty-nine tools expose human-readable titles",
+        record(pilot ? "MCP first tool exposes a title" : "MCP forty-one tools expose human-readable titles",
             titles_valid && (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0 && execution_title && stat_title && discovery_title && current_time_title));
         record("MCP tool descriptions cover nested fields and declared required names", schemas_valid &&
             (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0));
@@ -3103,6 +3329,8 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     }
     cdx_json_free(&response);
     execution_validation_cases(&client, pilot);
+    combined_read_cases(&client, pilot);
+    metadata_cases(&client, pilot);
     execution_template_cases(&client, pilot);
     first_call_cases(&client, git, pilot);
     if (pilot) { create_file_cases(&client, 1); record("MCP EOF exits cleanly", wire_stop(&client)); return passed == total ? 0 : 1; }
@@ -3130,6 +3358,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     node = valid ? cdx_json_get(&response, cdx_json_get(&response, 0, "error"), "code") : -1;
     record("MCP rejects raw NUL without truncation", node >= 0 && response.nodes[node].number == -32700); cdx_json_free(&response);
     workspace_cases(&client);
+    mixed_edit_cases(&client);
     presentation_cases(&client, fixture);
     cp936_capture_cases(&client, fixture);
     create_file_cases(&client, 0);

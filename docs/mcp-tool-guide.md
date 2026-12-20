@@ -14,7 +14,7 @@ server tool name in `tools/list` is `data_query`. Use the schema actually
 returned, including required fields, enums and bounds. Do not infer support
 from a fixed total tool count or a source checkout's documentation.
 
-The development MCP response includes `tool_profile` and `advertised_tools`
+The 0.8.0 MCP response includes `tool_profile` and `advertised_tools`
 (an array of unqualified names). These describe the server before any client
 filtering. Older builds and standalone `--request` results may omit them.
 Discover the client's visible names once, then inspect only the signatures
@@ -25,7 +25,9 @@ needed for the current task. A profile change takes effect on a new connection.
 | Read several files or line ranges | `read_files` | 1–32 items, 1–1000 lines per range, 1–262144 UTF-8 bytes per item. Page by `next_line` and inspect each status. |
 | Find paths or search text | `find_files` for names, `search_text` for content | Check uncertain roots with `stat`. Use `find_program` to resolve rg and Git. |
 | Inspect or run Git | `git_status` for worktree state, `execute_program` for other commands | Compare branch, HEAD and index values in the caller before an authorized write. Successful exits alone do not assert those values. |
-| Combine independent commands | `execute_program` with 1–8 steps | Only `steps` and optional `timeout_ms` at the root. Each step defaults to 32768 output bytes. The sum cannot exceed 262144. |
+| Combine commands | `execute_program` with 1–8 steps | Use `auto_output_budget:true` to allocate omitted output limits. Use `expect_stdout_line` on a Git step for an exact line check. [Examples](execution-assertions.md) |
+| Read different kinds of information | [`batch_read`](combined-reads.md) | Up to 16 independent reads with labels, a deadline and a total response budget. |
+| Inspect a package or assembly | [`read_metadata`](file-metadata.md) | Select `format:"zip"` or `format:"assembly"`. Limit 64 MiB. |
 | Filter JSON, CSV or JSONL | `data_query` in `local-code` or `full` | Require `scan_complete` for totals. |
 
 Combine different tool results in the caller. Correct invalid inputs before
@@ -47,15 +49,15 @@ connection under its lifecycle owner; do not terminate shared MCP services.
 ## Tool profiles and execution projections
 
 The development executable accepts `cdx --mcp [--tool-profile full|local-code|codex]`.
-In the current development tree, omission and explicit `full` advertise the same 39 tools, in the same order with
-the same schemas. `local-code` advertises 31 tools: it omits `ssh`, `sftp`, `http`,
+In 0.8.0, omission and explicit `full` advertise the same 41 tools, in the same order with
+the same schemas. `local-code` advertises 33 tools. It omits `ssh`, `sftp`, `http`,
 `network`, `serial`, `phone`, `screenshot` and `vnc_screenshot`. Every retained
 schema is identical to full. Selection is fixed for that process; start a new
 connection with another profile to change it. Unknown names exit with code 2 and
 an explicit stderr error. Profiles control advertisement; direct `tools/call`
 continues to validate the complete supported-tool set and original arguments.
 
-`codex` advertises 30 local coding tools. It keeps typed file reads and edits,
+`codex` advertises 32 local coding tools. It keeps typed file reads and edits,
 search, Git status, program discovery, bounded execution, process inspection and
 diagnostic helpers. It omits `data_query` from `local-code` so ordinary coding
 sessions carry a smaller discovery surface while the composite file-operation
@@ -196,7 +198,10 @@ and return each completed result plus explicit `not_run` entries. The sum of
 step `output_limit_bytes` values, including defaults, is capped at 262144
 bytes. A step may use a command template, a literal argument array, a purpose,
 capture logging and one strict output encoding just like a one-shot call.
-The batch accepts only `steps` and `timeout_ms` at its root. Set `output_encoding`
+The batch root accepts `steps`, optional `timeout_ms` and optional
+`auto_output_budget`. When enabled, explicit byte limits remain fixed and
+the unassigned steps divide the remaining capture budget. See
+[Git assertions and budget sharing](execution-assertions.md). Set `output_encoding`
 on each step. Each executable and working directory must exist before the batch
 starts. A later failure leaves earlier effects in place. Check the individual
 steps before deciding what to do next.
@@ -288,6 +293,7 @@ build does not change an existing connection.
 | Find memory text | `workspace_search`: `document_id`, literal `pattern` | Returns UTF-8 byte offsets, up to 100 matches; no regex. |
 | Inspect a memory revision | `workspace_status`: `document_id` | The disk SHA is the loaded/last-committed snapshot, not a fresh disk check. |
 | Replace memory text | `workspace_edit`: `document_id`, current `expected_sha256`, `old`, `new` | Expected count defaults 1. Preview by default; `dry_run:false` applies only in memory. |
+| Preserve mixed LF and CRLF | `workspace_edit` with `preserve_mixed_eol:true` | Match exact line endings in an existing mixed document. Cutting a CRLF pair or introducing lone CR is rejected. [Examples](single-document-edit-batches.md) |
 | Batch ordered edits in one document | `workspace_edit`: `document_id`, initial `expected_sha256`, `edits:[{old,new,expected_count}]` | 1..32 sequential edits, all succeed or memory rolls back; default preview includes bounded before/after text and explicit truncation. Do not mix with top-level `old`/`new`/`expected_count`. [Contract](single-document-edit-batches.md). |
 | Convert encoding | `workspace_convert_encoding`: `document_id`, current `expected_sha256`, `encoding` | Lossless memory conversion; preview by default. Commit separately. |
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
@@ -306,6 +312,8 @@ build does not change an existing connection.
 | Copy a file to a new destination | `copy_file`: absolute `source`, `destination` | No overwrite; existing destination parent required. Inspect publication, cleanup and metadata flags. |
 | Relocate a file within one filesystem | `move_file`: absolute `source`, `destination` | Atomic rename without replacement. No cross-filesystem copy/delete fallback; inspect `source_removed`. |
 | Read several known text files | `read_files`: 1–32 `files` items, each with `path` and optional `name` | Ordered fresh disk reads with per-item encoding and line/tail/raw modes. A supplied `name` is copied to the corresponding result. Preserve `partial` and `not_run`; not an atomic multi-file snapshot. |
+| Read files, metadata, Git status and search results together | `batch_read` with `operations` | 1–16 fixed readers. Each entry carries `operation`, `arguments` and an optional `name`. See [combined reads](combined-reads.md). |
+| List ZIP entries or read a managed PE manifest | `read_metadata` with `path` and `format` | Reads up to 64 MiB, with no code loading or archive extraction. See [file metadata](file-metadata.md). |
 | Create a directory | `create_directory`: absolute `path` | `parents` and `exist_ok` default false. Inspect `created` and `directories_created`; parents already created remain after a later failure. |
 | Create a new text file | `create_file`: absolute `path`, string `content` | Parent must exist; no overwrite. Use `content` for the body. `encoding` defaults to `utf-8`; `auto` is not supported. |
 | Capture a Windows desktop, region or window | `screenshot`: `path` and the selected target's fields | Saves a new PNG. Linux returns `not_supported`. `content_verified=false` requires visual inspection. |
@@ -367,7 +375,7 @@ native dialog supplies it; `prompt_for_password:false` returns
 `credential_required` so the agent can ask the user. A supplied `password`
 is saved only after authentication succeeds and is never echoed by the tool.
 
-All 39 tool descriptions and every named property, including array objects
+All 41 tool descriptions and every named property, including array objects
 and SSH/SFTP endpoint definitions, are checked through the real MCP tool list.
 The test also checks that required names exist in their property definitions.
 Behavioral tests remain responsible for defaults, conflicts, encoding and

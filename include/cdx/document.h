@@ -141,6 +141,16 @@ cdx_document_status cdx_document_edit_batch_utf8(cdx_document *document, const c
                                                 const cdx_document_edit *edits, size_t edit_count,
                                                 int dry_run, cdx_cancel_handle cancel_event,
                                                 unsigned timeout_ms, cdx_edit_batch_result *result);
+/* Opt in per request to edit an existing mix of LF and CRLF with literal replacements. */
+cdx_document_status cdx_document_edit_utf8_ex(cdx_document *document, const char *expected_sha256,
+                                             const char *old_text, const char *new_text,
+                                             size_t expected_count, int dry_run, int preserve_mixed_eol,
+                                             cdx_edit_result *result);
+cdx_document_status cdx_document_edit_batch_utf8_ex(cdx_document *document, const char *expected_sha256,
+                                                   const cdx_document_edit *edits, size_t edit_count,
+                                                   int dry_run, int preserve_mixed_eol,
+                                                   cdx_cancel_handle cancel_event, unsigned timeout_ms,
+                                                   cdx_edit_batch_result *result);
 cdx_document_status cdx_document_convert_encoding(cdx_document *document, const char *expected_sha256,
                                                   cdx_encoding target_encoding, int dry_run,
                                                   cdx_edit_result *result);

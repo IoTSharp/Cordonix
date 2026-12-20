@@ -1,5 +1,14 @@
 # Cordonix Roadmap
 
+## Local operations (0.8.0)
+
+The current tree supports [mixed line endings](docs/single-document-edit-batches.md),
+[combined reads](docs/combined-reads.md), [Git output checks and budget allocation](docs/execution-assertions.md)
+and [ZIP32 and assembly inspection](docs/file-metadata.md).
+Profile sizes are now 41 for `full`, 33 for `local-code` and 32 for `codex`.
+Recheck installed clients after release. The Git guard observes a point in
+time and cannot lock the repository across later commands.
+
 ## Agent tool discovery (development)
 
 The server reports its active profile and advertised names in MCP `tool_info`.

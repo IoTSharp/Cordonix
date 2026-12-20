@@ -19,22 +19,29 @@ static uint64_t milliseconds(void) {
 }
 
 int cdx_read_file(const char *path, unsigned char **bytes, size_t *length, cdx_file_version *version) {
+    return cdx_read_file_bounded(path, bytes, length, version, CDX_DOCUMENT_MAX_BYTES, milliseconds() + 15000u, NULL);
+}
+
+int cdx_read_file_bounded(const char *path, unsigned char **bytes, size_t *length,
+                          cdx_file_version *version, size_t limit, uint64_t deadline, cdx_cancel_handle cancel) {
     int file = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     struct stat metadata;
     unsigned char *buffer = NULL;
     size_t size = 0, capacity, iteration;
-    uint64_t deadline = milliseconds() + 15000u;
     int error = 0;
     if (file < 0) return 0;
+    if (limit > CDX_BINARY_MAX_BYTES) { errno = EINVAL; goto failed; }
     if (fstat(file, &metadata)) goto failed;
     if (!S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) { errno = EINVAL; goto failed; }
-    if (metadata.st_size < 0 || (uint64_t)metadata.st_size > CDX_DOCUMENT_MAX_BYTES) { errno = EFBIG; goto failed; }
+    if (metadata.st_size < 0 || (uint64_t)metadata.st_size > limit) { errno = EFBIG; goto failed; }
     capacity = (size_t)metadata.st_size + 1u;
     buffer = (unsigned char *)malloc(capacity);
     if (!buffer) goto failed;
-    for (iteration = 0; iteration <= CDX_DOCUMENT_MAX_BYTES / 65536u + 1u && milliseconds() < deadline; ++iteration) {
+    for (iteration = 0; iteration <= limit / 65536u + 1u && milliseconds() < deadline; ++iteration) {
         size_t requested = capacity - size < 65536u ? capacity - size : 65536u;
-        ssize_t received = read(file, buffer + size, requested);
+        ssize_t received;
+        if (cancel && atomic_load(cancel)) { errno = ECANCELED; goto failed; }
+        received = read(file, buffer + size, requested);
         if (received < 0) goto failed;
         if (!received) break;
         size += (size_t)received;

@@ -39,6 +39,7 @@ static int run_program_file(FILE *file, cdx_cancel_handle cancel) {
     else if (!strcmp(outcome.status, "validation_error")) result = 2;
     (void)fprintf(stderr, "%s · %s", summary, outcome.process_status ? outcome.process_status : "参数被拒绝，未启动");
     if (outcome.exit_code_known) (void)fprintf(stderr, " · 退出码 %llu", outcome.exit_code);
+    if (!strcmp(outcome.status, "assertion_failed")) (void)fputs(" · Git 输出断言未通过", stderr);
     if (outcome.stdout_invalid || outcome.stderr_invalid)
         (void)fprintf(stderr, " · %s 解码失败，请查原始输出，勿重跑",
                       outcome.stdout_invalid ? (outcome.stderr_invalid ? "stdout/stderr" : "stdout") : "stderr");

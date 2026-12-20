@@ -1,9 +1,28 @@
 # Handoff
 
+## Local query and edit support (0.8.0)
+
+The current build adds `batch_read` and `read_metadata` to every profile
+(41/33/32), plus three optional arguments on existing tools.
+Use `workspace_edit.preserve_mixed_eol` only on a file that already mixes
+LF and CRLF. Use `expect_stdout_line` on Git steps and `auto_output_budget`
+on the batch. The installed 0.7.6 launcher continues to use the earlier contract.
+
+Local verification on 2026-12-20 used `0.7.6-dev.readers` built from
+`5e4837d` plus the working changes. Windows `eng\test.cmd` and WSL Ubuntu
+`sh eng/test-linux.sh` passed 322 MCP checks each. Windows passed all 26
+adapter checks. Ubuntu ran 17 Git checks and skipped native rg because it was
+absent. Windows also passed the 13 profile and 12 execution projection checks.
+Fresh development sessions returned every advertised name in the matching
+profile. A live read-only batch covered all 13 supported readers. The real
+SonnetDB.Core 5.3.0 nupkg and its 19,746,304-byte DLL exercised both metadata
+formats. This evidence covers local builds. Recheck packaged and connected
+clients separately after publication.
+
 ## Agent tool discovery (development)
 
 Both MCP entry points use the same tool registry and initialization guidance.
-Keep the 39/31/30 profile memberships and direct-call validation separate.
+The initial discovery build used the 39/31/30 profile memberships.
 The [fresh-client check](docs/mcp-tool-guide.md#fresh-client-smoke-check)
 compares server names and client visibility. Use `full` to advertise every
 tool. Standalone requests and pre-change clients may lack the new fields.

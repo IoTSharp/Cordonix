@@ -162,6 +162,89 @@ static void encoding_case(const cdx_path_char *path, cdx_edit_batch_result *resu
     }
 }
 
+static void mixed_eol_case(const cdx_path_char *path, cdx_edit_batch_result *result) {
+    static const char original[] = "\xef\xbb\xbf" "first\r\nremove\nlast\r\n";
+    static const char changed[] = "\xef\xbb\xbf" "first\r\none\ntwo\r\n";
+    static const char cp936[] = "\xd6\xd0\r\nx\n";
+    static const char cp936_changed[] = "\xd6\xd0\r\n";
+    cdx_document document;
+    cdx_commit_result commit;
+    cdx_edit_result single;
+    char hash[65], candidate[65];
+    cdx_document_edit edits[] = {{"remove\n", "", 1}, {"missing", "one\ntwo\r\n", 1}};
+    if (open_fixture(&document, path, original, sizeof(original) - 1u, CDX_ENCODING_AUTO)) {
+        memcpy(hash, document.current_sha256, sizeof(hash));
+        check(cdx_document_edit_utf8(&document, hash, "first", "x", 1, 0, &single) == CDX_STATUS_MIXED_EOL &&
+              cdx_document_edit_utf8_ex(&document, hash, "first", "x", 1, 0, 2, &single) == CDX_STATUS_VALIDATION_ERROR,
+              "mixed edits require explicit boolean opt-in");
+        check(cdx_document_edit_utf8_ex(&document, "stale", "first", "x", 1, 0, 1, &single) == CDX_STATUS_FILE_CHANGED &&
+              cdx_document_edit_batch_utf8_ex(&document, "stale", edits, 2, 0, 1, NULL, 15000, result) == CDX_STATUS_FILE_CHANGED,
+              "mixed edits still require current memory SHA");
+        check(cdx_document_edit_utf8_ex(&document, hash, "\nremove", "\nnew", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL &&
+              cdx_document_edit_utf8_ex(&document, hash, "first\r", "new", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL &&
+              cdx_document_edit_utf8_ex(&document, hash, "\n", "", 3, 0, 1, &single) == CDX_STATUS_MIXED_EOL,
+              "no anchor may start or end inside CRLF");
+        check(cdx_document_edit_utf8_ex(&document, hash, "remove", "x\r", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL &&
+              cdx_document_edit_utf8_ex(&document, hash, "remove", "x\ry", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL &&
+              !document.dirty_in_memory && !strcmp(document.current_sha256, hash),
+              "reject bare CR even immediately before an existing LF");
+        {
+            cdx_document_edit line = {"first\r\n", "first\n", 1};
+            char replacement[CDX_DOCUMENT_DIFF_SIDE_BYTES + 3u];
+            check(cdx_document_edit_batch_utf8_ex(&document, hash, &line, 1, 1, 1, NULL, 15000, result) == CDX_STATUS_OK &&
+                  !strcmp(result->before, "\r\n") && !strcmp(result->after, "\n") && document.eol == CDX_EOL_MIXED,
+                  "preview suffix leaves complete CRLF in the changed span");
+            memset(replacement, 'x', CDX_DOCUMENT_DIFF_SIDE_BYTES - 1u);
+            memcpy(replacement + CDX_DOCUMENT_DIFF_SIDE_BYTES - 1u, "\r\ny", 4);
+            line.old_text = "remove";
+            line.new_text = replacement;
+            check(cdx_document_edit_batch_utf8_ex(&document, hash, &line, 1, 1, 1, NULL, 15000, result) == CDX_STATUS_OK &&
+                  result->truncated && result->after_length == CDX_DOCUMENT_DIFF_SIDE_BYTES - 1u &&
+                  result->after[result->after_length - 1u] == 'x', "preview truncates before a complete CRLF");
+        }
+        check(cdx_document_edit_batch_utf8_ex(&document, hash, edits, 2, 0, 1, NULL, 15000, result) == CDX_STATUS_ANCHOR_MISMATCH &&
+              result->failed_edit_index == 1 && result->completed_edits == 1 && document.eol == CDX_EOL_MIXED &&
+              !document.dirty_in_memory && !strcmp(document.current_sha256, hash),
+              "missing anchor rolls back line deletion and EOL metadata");
+        edits[1].old_text = "\nlast";
+        check(cdx_document_edit_batch_utf8_ex(&document, hash, edits, 2, 0, 1, NULL, 15000, result) == CDX_STATUS_MIXED_EOL &&
+              result->failed_edit_index == 1 && !memcmp(document.current_bytes, original, sizeof(original) - 1u),
+              "a later CRLF split rolls back all edits");
+        edits[1].old_text = "last\r\n";
+        check(cdx_document_edit_batch_utf8_ex(&document, hash, edits, 2, 1, 1, NULL, 15000, result) == CDX_STATUS_OK &&
+              result->status == CDX_STATUS_PREVIEW && !document.dirty_in_memory && !strcmp(hash, document.current_sha256),
+              "preview mixed replacements without mutating memory");
+        memcpy(candidate, result->preview_sha256, sizeof(candidate));
+        check(cdx_document_edit_batch_utf8_ex(&document, hash, edits, 2, 0, 1, NULL, 15000, result) == CDX_STATUS_OK &&
+              !strcmp(candidate, document.current_sha256) && document.eol == CDX_EOL_MIXED && document.has_bom &&
+              document.current_size == sizeof(changed) - 1u && !memcmp(document.current_bytes, changed, sizeof(changed) - 1u) &&
+              disk_equals(path, original, sizeof(original) - 1u),
+              "batch permits an intermediate uniform EOL and preserves literal LF CRLF BOM");
+        check(cdx_document_commit(&document, &commit) == CDX_STATUS_OK && commit.written_to_disk &&
+              disk_equals(path, changed, sizeof(changed) - 1u), "explicit mixed batch commit writes exact bytes");
+        cdx_document_free(&document);
+    }
+    if (open_fixture(&document, path, cp936, sizeof(cp936) - 1u, CDX_ENCODING_CP936)) {
+        memcpy(hash, document.current_sha256, sizeof(hash));
+        check(cdx_document_edit_utf8_ex(&document, hash, "x", "\xf0\x9f\x99\x82", 1, 0, 1, &single) == CDX_STATUS_ENCODING_ERROR &&
+              !document.dirty_in_memory, "mixed edit keeps strict CP936 encoding");
+        check(cdx_document_edit_utf8_ex(&document, hash, "x\n", "", 1, 1, 1, &single) == CDX_STATUS_OK &&
+              single.status == CDX_STATUS_PREVIEW && document.eol == CDX_EOL_MIXED && !document.dirty_in_memory &&
+              cdx_document_edit_utf8_ex(&document, hash, "x\n", "", 1, 0, 1, &single) == CDX_STATUS_OK &&
+              document.eol == CDX_EOL_CRLF && document.encoding == CDX_ENCODING_CP936 && document.dirty_in_memory &&
+              cdx_document_commit(&document, &commit) == CDX_STATUS_OK && disk_equals(path, cp936_changed, sizeof(cp936_changed) - 1u),
+              "single mixed edit removes the last LF line and retains CP936 bytes");
+        check(cdx_document_edit_utf8_ex(&document, document.current_sha256, "\r\n", "\r\nx\n", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL,
+              "opt-in never introduces mixed EOL into a uniform revision");
+        cdx_document_free(&document);
+    }
+    if (open_fixture(&document, path, "a\rb\n", 4, CDX_ENCODING_UTF8)) {
+        check(cdx_document_edit_utf8_ex(&document, document.current_sha256, "a", "A", 1, 0, 1, &single) == CDX_STATUS_MIXED_EOL,
+              "mixed opt-in excludes documents containing a bare CR");
+        cdx_document_free(&document);
+    }
+}
+
 static void preview_case(const cdx_path_char *path, cdx_edit_batch_result *result) {
     cdx_document document;
     cdx_document_edit edit = {"\xe4\xb8\xad", "\xe4\xb8\xb0", 1};
@@ -282,6 +365,7 @@ int main(int argc, char **argv) {
     }
 #endif
     ordered_case(path, result);
+    mixed_eol_case(path, result);
     if (!pilot) {
         rollback_case(path, result);
         encoding_case(path, result);

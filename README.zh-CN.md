@@ -1,5 +1,7 @@
 # Cordonix
 
+**0.8.0** 新增[异构只读批次](docs/combined-reads.md)、[ZIP 和程序集元数据](docs/file-metadata.md)、[Git 输出断言与自动分配输出预算](docs/execution-assertions.md)及[混合换行原样编辑](docs/single-document-edit-batches.md)。使用前先核对当前连接的工具和参数。
+
 **常用命令可以直接选模板。** Git 查差异、查历史，.NET 构建、测试，Docker 查容器、查日志，以及 GitHub 查 PR、查 Issue，共 8 种。使用 `execute_program` 或 `cdx --run`，在 `template` 和 `args` 中任选一种。见[中文示例与实测结果](docs/first-call-reliability.zh-CN.md#八个命令模板)和[完整字段表](docs/mcp-tool-guide.md#command-templates)。
 
 项目功能和新增验收代码使用 C11。`cdx --summarize-receipts` 可直接汇总原始验收回执。每条输出流必须明确选择一种编码，支持严格 UTF-8、CP936 和 `gbk`（CP936 别名），同时检查进程状态和每路输出的解码结果。UTF-8 与 CP936 混合模式不受支持。
@@ -14,7 +16,7 @@
 任一步失败则整批回滚，默认只返回有界差异预览。旧单次编辑调用继续兼容，写盘仍需显式提交。
 构建、发行与本机更新的当前证据见 [HANDOFF.md](HANDOFF.md)。
 
-0.6.2 还包含带名称的 `read_files` 批量片段结果，以及 SSH/SCP 兼容入口。当前 MCP 共 39 个工具，`local-code` 提供 31 个工具，`codex` 提供 30 个常用本地编码工具。安装和使用状态详见 [HANDOFF](HANDOFF.md)。
+0.6.2 还包含带名称的 `read_files` 批量片段结果，以及 SSH/SCP 兼容入口。当前 MCP 共 41 个工具，`local-code` 提供 33 个工具，`codex` 提供 32 个常用本地编码工具。安装和使用状态详见 [HANDOFF](HANDOFF.md)。
 
 已发布并验收：[GitHub v0.6.2](https://github.com/IoTSharp/Cordonix/releases/tag/v0.6.2) / [Gitee v0.6.2](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.6.2)，发行源码为干净的 `00317be`。Windows/Linux 源码及标签 CI、GitHub 正式发布和 12 个 GitHub 附件通过核验，Gitee 的 12 个正式附件在标签工作流留下部分发布后完成补传并公开回读。本机稳定入口和新 MCP 进程已验证 0.6.2 版本及带名称的批量读取 schema。完整回执见 [HANDOFF.md](HANDOFF.md)。
 
@@ -51,7 +53,7 @@ WinGet 发行正在以 `IoTSharp.Cordonix` 提交收录；安装边界、入库�
 
 已发布并验收：[GitHub v0.4.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.4.1) / [Gitee v0.4.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.4.1)，干净发行源码为 `d8a67cf`。本版增加每日后台更新检查、完善全部 MCP 工具说明，并准确指出 `create_file` 的错误参数。两站 12 个附件逐项哈希一致，原始压缩包验签通过、篡改副本均被拒绝。改动和升级方法见[发行说明](docs/release-notes.md)，验收回执见 [HANDOFF.md](HANDOFF.md)；下面保留 0.3.1 的上一版验收基线。
 
-当前 39 个 MCP 工具及其命名参数均提供使用说明。[工具指南](docs/mcp-tool-guide.md)覆盖工具选择、默认值、条件参数和内存／磁盘边界；真实 MCP 测试在发布前检查说明是否完整。
+当前 41 个 MCP 工具及其命名参数均提供使用说明。[工具指南](docs/mcp-tool-guide.md)覆盖工具选择、默认值、条件参数和内存／磁盘边界；真实 MCP 测试在发布前检查说明是否完整。
 
 已验收发行版：[GitHub v0.3.1](https://github.com/IoTSharp/Cordonix/releases/tag/v0.3.1) / [Gitee v0.3.1](https://gitee.com/IoTSharp/Cordonix/releases/tag/v0.3.1)，干净发行源码为 `0c50aab`。两端 12 个上传附件的 SHA-256 完全一致，四份原始压缩包通过精确标签 OIDC 验签，四份篡改副本均被拒绝。下载的 Windows/Linux 程序均提供全部 34 个 MCP 工具，分别通过 165/166 项真实协议检查及补丁回归。本次证据见 [HANDOFF.md](HANDOFF.md)；安装版客户端采用单独验收，v0.3.0/v0.2.0 附件保持不变。WinGet 收录仍需通过微软的独立验证和审核。
 
@@ -90,7 +92,7 @@ Git、ripgrep、编译器和 Codex 的 `apply_patch` 仍是配套工具。Cordon
 |---|---|---|
 | Windows 进程核心 | 本地 35 项检查通过，包含子进程环境隔离 | 更广泛应用和长时间负载仍需验证 |
 | 编码与内存文档核心 | 36 项核心检查与 25 项编码/接线边界检查通过 | 外部工具读取磁盘，看不到未提交的内存修改 |
-| CLI 与 MCP | 开发版 39 个工具，`local-code` 提供 31 个，`codex` 提供 30 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
+| CLI 与 MCP | 0.8.0 提供 41 个工具，`local-code` 提供 33 个，`codex` 提供 32 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
 | 原生 SSH 客户端 | Windows 实际回环 SSH 协议 27/27；ASan 客户端再次通过；libssh2 静态链接 CNG | 实际部署跳板验收 NOT_RUN；Linux SSH NOT_SUPPORTED；当前后端不支持 Ed25519 |
 | 新文本文件 | 两平台各 20 项原生检查，以及 8 项共享 MCP 检查 | 已有路径不覆盖，父目录必须存在 |
 | Linux | 既有 CI 证据包含 276 项完整检查（含 Git/rg 适配器）；10 月 31 日 WSL 重跑通过 102 项 MCP、17/17 项 Git 适配器，因本机没有原生 rg 将 rg 标记为 `NOT_RUN` | Linux Codex 模型调用仍需认证。ACL/xattr 不支持，多发行版和更长时段仍单独验收 |
@@ -156,6 +158,8 @@ workspace_open -> workspace_read / workspace_search
 | `workspace_read` | 按字节/行范围、末尾 N 行或完整原文读取内存版本 |
 | `read_file` | 按路径和编码，一次读取磁盘的行范围、末尾 N 行或完整原文 |
 | `read_files` | 在共同截止时间及正文/输出预算内读取 1～32 个磁盘文件，保留逐项结果和可选名称 |
+| `batch_read` | 按顺序组合 1～16 项本地只读查询，保留逐项结果 |
+| `read_metadata` | 分页列出 ZIP 目录，或读取托管 PE 程序集及版本资源 |
 | `data_query` | 对 JSON、JSONL、CSV 做投影、过滤、计数、分组与分页，保留数字精度及部分结果状态 |
 | `find_files` | 复用 rg，对完整的有界文件扫描排序、去重和分页 |
 | `stat` | 查询文件、目录或链接元数据，保留字段可用性、时间表示单位与缺失路径上下文 |

@@ -606,7 +606,8 @@ done:
 }
 
 static void edit_document_batch(workspace_slot *slot, const cdx_json *json, int arguments,
-                                int edits_node, cdx_cancel_handle cancellation, cdx_json_output *output) {
+                                int edits_node, int preserve_mixed_eol,
+                                cdx_cancel_handle cancellation, cdx_json_output *output) {
     cdx_document_edit edits[CDX_DOCUMENT_MAX_EDITS];
     cdx_edit_batch_result *result;
     size_t count = 0, i;
@@ -619,7 +620,7 @@ static void edit_document_batch(workspace_slot *slot, const cdx_json *json, int 
         cdx_json_get(json, arguments, "expected_count") >= 0) valid = 0;
     node = json->nodes[edits_node].first;
     for (i = 0; valid && node >= 0 && i < CDX_DOCUMENT_MAX_EDITS; ++i) {
-        if (json->nodes[node].type != CDX_JSON_OBJECT) { valid = 0; break; }
+        if (json->nodes[node].type != CDX_JSON_OBJECT || cdx_json_get(json, node, "preserve_mixed_eol") >= 0) { valid = 0; break; }
         edits[count].old_text = string_arg(json, node, "old", NULL, &valid);
         edits[count].new_text = string_arg(json, node, "new", NULL, &valid);
         edits[count].expected_count = (size_t)integer_arg(json, node, "expected_count", 1, 10000, &valid);
@@ -633,7 +634,8 @@ static void edit_document_batch(workspace_slot *slot, const cdx_json *json, int 
     }
     result = (cdx_edit_batch_result *)malloc(sizeof(*result));
     if (!result) { error_result(output, "io_error", "Could not allocate batch preview"); return; }
-    (void)cdx_document_edit_batch_utf8(&slot->document, hash, edits, count, dry_run, cancellation, timeout_ms, result);
+    (void)cdx_document_edit_batch_utf8_ex(&slot->document, hash, edits, count, dry_run, preserve_mixed_eol,
+                                          cancellation, timeout_ms, result);
     cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, cdx_document_status_name(result->status), strlen(cdx_document_status_name(result->status)));
     cdx_json_raw(output, ",\"edit_count\":"); cdx_json_uint(output, result->edit_count);
     cdx_json_raw(output, ",\"completed_edits\":"); cdx_json_uint(output, result->completed_edits);
@@ -669,7 +671,9 @@ static void edit_document_batch(workspace_slot *slot, const cdx_json *json, int 
 static void edit_document(workspace_slot *slot, const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
     int valid = 1;
     int edits_node = cdx_json_get(json, arguments, "edits");
-    if (edits_node >= 0) { edit_document_batch(slot, json, arguments, edits_node, cancellation, output); return; }
+    int preserve_mixed_eol = boolean_arg(json, arguments, "preserve_mixed_eol", 0, &valid);
+    if (!valid) { error_result(output, "validation_error", "preserve_mixed_eol must be a boolean"); return; }
+    if (edits_node >= 0) { edit_document_batch(slot, json, arguments, edits_node, preserve_mixed_eol, cancellation, output); return; }
     const char *hash = string_arg(json, arguments, "expected_sha256", NULL, &valid);
     const char *old_text = string_arg(json, arguments, "old", NULL, &valid);
     const char *new_text = string_arg(json, arguments, "new", NULL, &valid);
@@ -678,7 +682,7 @@ static void edit_document(workspace_slot *slot, const cdx_json *json, int argume
     cdx_edit_result result;
     cdx_document_status status;
     if (!valid) { error_result(output, "validation_error", "Use string hash/old/new, integer count and boolean dry_run"); return; }
-    status = cdx_document_edit_utf8(&slot->document, hash, old_text, new_text, count, dry_run, &result);
+    status = cdx_document_edit_utf8_ex(&slot->document, hash, old_text, new_text, count, dry_run, preserve_mixed_eol, &result);
     if (status != CDX_STATUS_OK && status != CDX_STATUS_PREVIEW) { error_result(output, cdx_document_status_name(status), "No disk write; reread the current revision and regenerate the edit"); return; }
     cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, cdx_document_status_name(result.status), strlen(cdx_document_status_name(result.status)));
     cdx_json_raw(output, ",\"written_to_disk\":false,\"dirty_in_memory\":"); cdx_json_raw(output, slot->document.dirty_in_memory ? "true" : "false");
@@ -770,11 +774,21 @@ static const char *execution_failure(const cdx_exec_result *result, const decode
     return NULL;
 }
 
-static void execution_status(cdx_json_output *output, const cdx_exec_result *result, const char *status,
+static int stdout_line_matches(const decoded_output *out, const char *expected) {
+    size_t length = out->length;
+    if (length && out->text[length - 1] == '\n') {
+        --length;
+        if (length && out->text[length - 1] == '\r') --length;
+    }
+    /* The expected value was validated as a single line, so any remaining CR/LF fails. */
+    return length == strlen(expected) && (!length || !memcmp(out->text, expected, length));
+}
+
+static void execution_status(cdx_json_output *output, const cdx_exec_result *result, const cdx_execution_outcome *outcome,
                              const decoded_output *out, const decoded_output *err) {
-    const char *failure = execution_failure(result, out, err);
-    cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, status, strlen(status));
-    cdx_json_raw(output, ",\"process_status\":"); cdx_json_quote(output, cdx_status_name(result->status), strlen(cdx_status_name(result->status)));
+    const char *failure = outcome->failure_kind;
+    cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, outcome->status, strlen(outcome->status));
+    cdx_json_raw(output, ",\"process_status\":"); cdx_json_quote(output, outcome->process_status, strlen(outcome->process_status));
     if (result->status == CDX_VALIDATION_ERROR) cdx_json_raw(output, ",\"started\":false");
     cdx_json_raw(output, ",\"exit_code\":"); if (result->exit_code_known) cdx_json_uint(output, result->exit_code); else cdx_json_raw(output, "null");
     cdx_json_raw(output, ",\"failure_kind\":");
@@ -941,9 +955,9 @@ static void capture_metadata(cdx_json_output *output, const cdx_exec_result *res
 
 static void emit_full_execution_result(cdx_json_output *output, const cdx_exec_result *result,
                                         const decoded_output *stdout_text, const decoded_output *stderr_text,
-                                        const char *status, const char *encoding, const char *log_path,
+                                        const cdx_execution_outcome *outcome, const char *encoding, const char *log_path,
                                         const cdx_create_result *log_result, const char *digest) {
-    execution_status(output, result, status, stdout_text, stderr_text);
+    execution_status(output, result, outcome, stdout_text, stderr_text);
     cdx_json_raw(output, ",\"stdout\":"); if (stdout_text->valid) cdx_json_quote(output, stdout_text->text, stdout_text->length); else cdx_json_raw(output, "null");
     cdx_json_raw(output, ",\"stderr\":"); if (stderr_text->valid) cdx_json_quote(output, stderr_text->text, stderr_text->length); else cdx_json_raw(output, "null");
     if (!stdout_text->valid) { cdx_json_raw(output, ",\"stdout_base64\":"); base64_output(output, &result->stdout_bytes); }
@@ -963,13 +977,13 @@ static void emit_full_execution_result(cdx_json_output *output, const cdx_exec_r
 
 static void emit_summary_execution_result(cdx_json_output *output, const cdx_exec_result *result,
                                           const decoded_output *out, const decoded_output *err,
-                                          const char *status, const char *encoding, size_t tail_bytes,
+                                          const cdx_execution_outcome *outcome, const char *encoding, size_t tail_bytes,
                                           const char *log_path, const cdx_create_result *log_result,
                                           const char *digest) {
     size_t stdout_tail = result->stdout_bytes.size < tail_bytes ? result->stdout_bytes.size : tail_bytes;
     size_t stderr_tail = result->stderr_bytes.size < tail_bytes ? result->stderr_bytes.size : tail_bytes;
     int summary_truncated = stdout_tail != result->stdout_bytes.size || stderr_tail != result->stderr_bytes.size;
-    execution_status(output, result, status, out, err);
+    execution_status(output, result, outcome, out, err);
     cdx_json_raw(output, ",\"output_encoding\":"); cdx_json_quote(output, encoding, strlen(encoding));
     cdx_json_raw(output, ",\"output_truncated\":"); cdx_json_raw(output, result->output_truncated ? "true" : "false");
     cdx_json_raw(output, ",\"summary_truncated\":"); cdx_json_raw(output, summary_truncated ? "true" : "false");
@@ -1012,24 +1026,28 @@ static const char *template_files(const cdx_json *json, int object, template_arg
     return NULL;
 }
 
-static const char *expand_template(const cdx_json *json, int object, const char *program,
-                                   template_arguments *args, char detail[128]) {
-    const cdx_execution_template *spec;
-    const char *kind, *base, *value;
-    unsigned i, n;
-    int node, valid = 1;
-    if (json->nodes[object].type != CDX_JSON_OBJECT) return "template must be an object";
-    kind = string_arg(json, object, "kind", "", &valid);
-    spec = execution_template(kind);
-    if (!valid || !spec) return "template.kind must name a supported execution template";
-    base = strrchr(program, '/');
+static int program_named(const char *program, const char *name) {
+    const char *base = strrchr(program, '/');
 #ifdef _WIN32
     {
         const char *back = strrchr(program, '\\');
         if (back && (!base || back > base)) base = back;
     }
 #endif
-    if (!named(base ? base + 1 : program, spec->program)) {
+    return named(base ? base + 1 : program, name);
+}
+
+static const char *expand_template(const cdx_json *json, int object, const char *program,
+                                   template_arguments *args, char detail[128]) {
+    const cdx_execution_template *spec;
+    const char *kind, *value;
+    unsigned i, n;
+    int node, valid = 1;
+    if (json->nodes[object].type != CDX_JSON_OBJECT) return "template must be an object";
+    kind = string_arg(json, object, "kind", "", &valid);
+    spec = execution_template(kind);
+    if (!valid || !spec) return "template.kind must name a supported execution template";
+    if (!program_named(program, spec->program)) {
         (void)snprintf(detail, 128u, "template.kind %s requires program %s", spec->kind, spec->program);
         return detail;
     }
@@ -1130,7 +1148,7 @@ typedef struct execution_step {
     cdx_path_char *argv[CDX_MAX_ARGS], *wlog;
     cdx_env_entry environment[CDX_MAX_ENV];
     int expected[32];
-    const char *encoding, *capture_log_path;
+    const char *encoding, *capture_log_path, *expect_stdout_line;
     int summary;
     size_t summary_tail_bytes;
 } execution_step;
@@ -1161,6 +1179,13 @@ static const char *prepare_execution(const cdx_json *json, int arguments, cdx_ca
     if (!program || !*program) return "program must be an absolute executable path string";
     cwd = string_arg(json, arguments, "cwd", NULL, &valid);
     if (!cwd || !*cwd) return "cwd must be an absolute directory path string";
+    node = cdx_json_get(json, arguments, "expect_stdout_line");
+    if (node >= 0) {
+        if (json->nodes[node].type != CDX_JSON_STRING || strpbrk(json->nodes[node].string, "\r\n"))
+            return "expect_stdout_line must be a string without CR or LF";
+        if (!program_named(program, "git")) return "expect_stdout_line requires git or git.exe";
+        step->expect_stdout_line = json->nodes[node].string;
+    }
     array = cdx_json_get(json, arguments, "args");
     node = cdx_json_get(json, arguments, "template");
     if (node >= 0) {
@@ -1263,7 +1288,7 @@ static cdx_execution_outcome run_execution(const execution_step *step, cdx_json_
     cdx_execution_outcome outcome = {0};
     cdx_exec_result result;
     decoded_output stdout_text, stderr_text;
-    const char *status, *encoding = step->encoding, *capture_log_path = step->capture_log_path;
+    const char *encoding = step->encoding, *capture_log_path = step->capture_log_path;
     cdx_cancel_handle cancellation = step->request.cancel_event;
     char digest[CDX_SHA256_HEX_LENGTH + 1] = {0};
     cdx_create_result log_result;
@@ -1274,9 +1299,13 @@ static cdx_execution_outcome run_execution(const execution_step *step, cdx_json_
     outcome.process_status = cdx_status_name(result.status);
     outcome.stdout_invalid = !stdout_text.valid;
     outcome.stderr_invalid = !stderr_text.valid;
-    status = stdout_text.valid && stderr_text.valid ? outcome.process_status : "encoding_error";
-    outcome.status = status;
+    outcome.status = stdout_text.valid && stderr_text.valid ? outcome.process_status : "encoding_error";
     outcome.failure_kind = execution_failure(&result, &stdout_text, &stderr_text);
+    if (step->expect_stdout_line && !outcome.failure_kind) {
+        if (result.output_truncated) outcome.status = outcome.failure_kind = "output_limit";
+        else if (!stdout_line_matches(&stdout_text, step->expect_stdout_line))
+            outcome.status = outcome.failure_kind = "assertion_failed";
+    }
     outcome.exit_code_known = result.exit_code_known;
     outcome.exit_code = result.exit_code;
     {
@@ -1290,23 +1319,22 @@ static cdx_execution_outcome run_execution(const execution_step *step, cdx_json_
         log_written = write_capture_log(step->wlog, &result.stdout_bytes, &result.stderr_bytes, cancellation, &log_result);
     }
     if (step->summary && log_written)
-        emit_summary_execution_result(output, &result, &stdout_text, &stderr_text, status, encoding, step->summary_tail_bytes, capture_log_path, &log_result, digest);
+        emit_summary_execution_result(output, &result, &stdout_text, &stderr_text, &outcome, encoding, step->summary_tail_bytes, capture_log_path, &log_result, digest);
     else
-        emit_full_execution_result(output, &result, &stdout_text, &stderr_text, status, encoding, capture_log_path, *capture_log_path ? &log_result : NULL, digest);
+        emit_full_execution_result(output, &result, &stdout_text, &stderr_text, &outcome, encoding, capture_log_path, *capture_log_path ? &log_result : NULL, digest);
     cdx_result_free(&result); free(stdout_text.text); free(stderr_text.text);
     return outcome;
 }
 
-static void batch_step_value(cdx_json_output *output, unsigned index, const cdx_json_output *value) {
+static void batch_step_value(cdx_json_output *output, unsigned index, const cdx_json_output *value, size_t limit) {
     cdx_json_raw(output, "{\"index\":"); cdx_json_uint(output, index);
-    if (value->data && value->size > 0u && value->data[0] == '{') {
+    if (limit) {
+        cdx_json_raw(output, ",\"effective_output_limit_bytes\":"); cdx_json_uint(output, limit);
+    }
+    if (!value) cdx_json_raw(output, ",\"status\":\"not_run\"}");
+    else if (value->data && value->size > 0u && value->data[0] == '{') {
         cdx_json_raw(output, ","); cdx_json_rawn(output, value->data + 1u, value->size - 1u);
     } else cdx_json_raw(output, ",\"status\":\"execution_error\"}");
-}
-
-static void batch_not_run(cdx_json_output *output, unsigned index) {
-    cdx_json_raw(output, "{\"index\":"); cdx_json_uint(output, index);
-    cdx_json_raw(output, ",\"status\":\"not_run\"}");
 }
 
 static cdx_execution_outcome reject_execution(cdx_json_output *output, const char *message) {
@@ -1323,7 +1351,7 @@ static const char *prepare_batch_step(const cdx_json *json, int node, cdx_cancel
     static const char *const fields[] = {
         "program", "cwd", "args", "template", "purpose", "timeout_ms", "output_limit_bytes",
         "output_encoding", "expected_exit_codes", "env", "stdin", "result_mode",
-        "summary_tail_bytes", "capture_log_path"
+        "summary_tail_bytes", "capture_log_path", "expect_stdout_line"
     };
     size_t i, count = sizeof(fields) / sizeof(fields[0]);
     int child;
@@ -1353,16 +1381,18 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
                                                         cdx_cancel_handle cancellation, cdx_json_output *output) {
     cdx_execution_outcome outcome = {0};
     execution_step plan[CDX_MAX_EXEC_STEPS] = {0};
-    int valid = 1, node;
+    int valid = 1, node, auto_budget, report_limits;
     unsigned count = 0, index, attempted = 0;
-    size_t budget = 262144u;
+    size_t budget = 262144u, unassigned = 0;
     uint64_t timeout = integer_arg(json, arguments, "timeout_ms", 30000u, CDX_MAX_TIMEOUT_MS, &valid);
     uint64_t deadline = read_clock_ms() + timeout;
     const char *stopped = NULL, *failure = NULL;
     if (!valid || !timeout) return reject_execution(output, "timeout_ms must be an integer in 1..1800000");
+    auto_budget = boolean_arg(json, arguments, "auto_output_budget", 0, &valid);
+    if (!valid) return reject_execution(output, "auto_output_budget must be a boolean");
     for (node = json->nodes[arguments].first; node >= 0; node = json->nodes[node].next)
-        if (node != steps && strcmp(json->nodes[node].key, "timeout_ms"))
-            return reject_execution(output, "Batch arguments accept only steps and shared timeout_ms");
+        if (node != steps && strcmp(json->nodes[node].key, "timeout_ms") && strcmp(json->nodes[node].key, "auto_output_budget"))
+            return reject_execution(output, "Batch arguments accept only steps, shared timeout_ms and auto_output_budget");
     if (json->nodes[steps].type != CDX_JSON_ARRAY || json->nodes[steps].first < 0)
         return reject_execution(output, "steps must be an array of 1..8 objects");
     for (node = json->nodes[steps].first; node >= 0 && count < CDX_MAX_EXEC_STEPS; node = json->nodes[node].next)
@@ -1377,8 +1407,14 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
         stopped = line_scan_stopped(cancellation, deadline);
         if (stopped) break;
         issue = prepare_batch_step(json, node, cancellation, step, detail);
-        if (!issue && step->request.output_limit_bytes > budget)
-            issue = "output_limit_bytes total must not exceed 262144";
+        if (!issue && auto_budget && cdx_json_get(json, node, "output_limit_bytes") < 0) {
+            step->request.output_limit_bytes = 0;
+            ++unassigned;
+        }
+        if (!issue && step->request.output_limit_bytes + unassigned > budget)
+            issue = auto_budget
+                ? "output_limit_bytes total must not exceed 262144. Reduce explicit limits to leave at least one byte per unspecified step or split the batch"
+                : "output_limit_bytes total must not exceed 262144. Reduce limits, split the batch or omit limits with auto_output_budget=true";
         if (issue) {
             (void)snprintf(message, sizeof(message), "steps[%u].%s", index, issue);
             outcome = reject_execution(output, message);
@@ -1387,25 +1423,33 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
         budget -= step->request.output_limit_bytes;
     }
 
+    report_limits = auto_budget && !stopped;
     cdx_json_raw(output, "{\"steps\":[");
-    node = json->nodes[steps].first;
-    for (index = 0; index < count; ++index, node = json->nodes[node].next) {
+    for (index = 0; index < count; ++index) {
         cdx_json_output value = {0};
         cdx_execution_outcome result;
+        size_t limit = report_limits ? plan[index].request.output_limit_bytes : 0;
         uint64_t now;
+        /* Only a validated, omitted limit is zero. Earlier such steps get any spare bytes. */
+        if (report_limits && !limit) {
+            limit = (budget + unassigned - 1u) / unassigned;
+            plan[index].request.output_limit_bytes = limit;
+            budget -= limit;
+            --unassigned;
+        }
         if (index) cdx_json_raw(output, ",");
         if (!stopped) stopped = line_scan_stopped(cancellation, deadline);
         now = read_clock_ms();
         if (!stopped && now >= deadline) stopped = "timed_out";
         if (stopped) {
-            batch_not_run(output, index);
+            batch_step_value(output, index, NULL, limit);
             continue;
         }
         if (plan[index].request.timeout_ms > deadline - now)
             plan[index].request.timeout_ms = (uint32_t)(deadline - now);
         result = run_execution(&plan[index], &value);
         ++attempted;
-        batch_step_value(output, index, &value);
+        batch_step_value(output, index, &value, limit);
         cdx_json_output_free(&value);
         if (result.failure_kind) {
             failure = result.failure_kind;
@@ -1416,6 +1460,7 @@ static cdx_execution_outcome execute_program_batch_call(const cdx_json *json, in
     outcome.process_status = outcome.status;
     outcome.failure_kind = failure ? failure : stopped;
     cdx_json_raw(output, "],\"status\":"); cdx_json_quote(output, outcome.status, strlen(outcome.status));
+    if (auto_budget) cdx_json_raw(output, ",\"auto_output_budget\":true");
     cdx_json_raw(output, ",\"started\":"); cdx_json_raw(output, attempted ? "true" : "false");
     cdx_json_raw(output, ",\"count\":"); cdx_json_uint(output, count);
     cdx_json_raw(output, ",\"attempted\":"); cdx_json_uint(output, attempted);
@@ -1437,6 +1482,8 @@ cdx_execution_outcome cdx_execute_program_call(const cdx_json *json, int argumen
     const char *issue;
     char detail[128];
     if (steps >= 0) return execute_program_batch_call(json, arguments, steps, cancellation, output);
+    if (cdx_json_get(json, arguments, "auto_output_budget") >= 0)
+        return reject_execution(output, "auto_output_budget requires steps");
     issue = prepare_execution(json, arguments, cancellation, &step, detail);
     result = issue ? reject_execution(output, issue) : run_execution(&step, output);
     free_execution_step(&step);
@@ -1828,6 +1875,8 @@ void cdx_call_with_catalog(const char *operation, const cdx_json *request, int a
     if (!strcmp(operation, "screenshot")) { cdx_screenshot_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "vnc_screenshot")) { cdx_vnc_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "data_query")) { cdx_data_query_call(request, arguments, cancellation, output); return; }
+    if (!strcmp(operation, "batch_read")) { cdx_batch_read_call(request, arguments, cancellation, output); return; }
+    if (!strcmp(operation, "read_metadata")) { cdx_read_metadata_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "find_files")) { cdx_discovery_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "find_program")) { cdx_program_discovery_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "hash_file") || !strcmp(operation, "copy_file") || !strcmp(operation, "move_file")) {

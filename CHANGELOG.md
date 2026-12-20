@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-20
+
+- Added opt-in `preserve_mixed_eol` for exact LF/CRLF edits with the original single-file commit checks.
+- Added `batch_read` for up to 16 heterogeneous local reads and `read_metadata` for ZIP32 directories and managed PE assemblies. The full, local-code and codex profiles now advertise 41, 33 and 32 tools.
+- Added `expect_stdout_line` on Git invocations and `auto_output_budget` on ordered execution batches. Both are opt-in.
 - Added `tool_profile` and `advertised_tools` to MCP `tool_info` on Windows and Linux.
 - Shared tool registration and startup guidance across both platforms. Exposed read limits, execution batch budgets and search path checks in top-level tool descriptions for clients that simplify nested schemas.
 

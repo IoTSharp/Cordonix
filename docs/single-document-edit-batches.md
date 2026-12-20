@@ -11,8 +11,8 @@ file's explicit CP936, BOM, EOL and disk-conflict guarantees matter.
 
 ## Preview, apply and commit
 
-Open the document in the current MCP session with `workspace_open`, then use the
-returned `document_id` and `memory_sha256`:
+Open the document in the current MCP session with `workspace_open`. Use the
+returned `document_id` and `memory_sha256` in the request.
 
 ```json
 {
@@ -29,8 +29,8 @@ returned `document_id` and `memory_sha256`:
 
 Each edit sees the preceding edit's candidate text. In this example the second
 replacement finds `gamma` created by the first. Matches within one edit are
-literal, left-to-right and non-overlapping; replacement text is not searched
-again by that same edit. There is no fuzzy matching or position-based overlap
+literal, left-to-right and non-overlapping. Each edit searches only the text
+available when it starts. There is no fuzzy matching or position-based overlap
 resolution.
 
 `dry_run` defaults to `true`. A successful preview returns `status: "preview"`,
@@ -53,22 +53,54 @@ discard dirty memory with `workspace_close` and `discard: true`.
 | `expected_sha256` | Current memory SHA, checked against the starting revision. |
 | `edits` | Array of 1–32 replacement objects, applied in array order. |
 | `edits[].old` | Nonempty exact UTF-8 anchor, not a regular expression. |
-| `edits[].new` | Exact replacement text; an empty string deletes matches. |
+| `edits[].new` | Exact replacement text. An empty string deletes matches. |
 | `edits[].expected_count` | Required exact occurrences, default 1, range 1–10000. |
-| `dry_run` | Boolean, default `true`; `false` changes memory only. |
+| `dry_run` | Boolean, default `true`. Set `false` to change memory only. |
+| `preserve_mixed_eol` | Top-level boolean, default `false`. Enables literal edits to a revision containing both LF and CRLF. |
 | `timeout_ms` | Whole-batch deadline, default 15000 ms, range 1–60000 ms. |
 
-The existing single-edit form, with top-level `old`, `new` and optional
-`expected_count`, keeps its existing behavior. Supply either this legacy form
-or `edits`; mixing the forms, including top-level `expected_count` with `edits`,
-is a validation error. Batch mode does not add another MCP tool or alter the
-35-tool `full` / 27-tool `local-code` profiles.
+Supply either top-level `old`, `new` and optional `expected_count` or an
+`edits` array. Mixing the forms, including top-level `expected_count` with
+`edits`, is a validation error. The existing 8 MiB document limit and strict
+encoding rules apply. CP936 replacements must be representable without loss.
 
-The existing 8 MiB document limit and strict encoding rules apply. CP936
-replacements must be representable without loss. UTF-8 BOM and existing CRLF/LF
-style are preserved; existing mixed or CR-only documents and replacements that
-introduce incompatible EOL return `mixed_eol`. A later encoding or EOL failure
-rolls back earlier candidate replacements in the same batch.
+## Editing mixed line endings
+
+Both forms reject mixed line endings by default. To edit a file containing
+`first\r\nremove\nlast\r\n`, preview the following request with the live
+document ID and memory SHA. The first edit removes one complete LF line.
+The second replaces the last line with two explicitly terminated lines.
+
+```json
+{
+  "document_id": 1,
+  "expected_sha256": "<current memory_sha256>",
+  "preserve_mixed_eol": true,
+  "edits": [
+    { "old": "remove\n", "new": "" },
+    { "old": "last\r\n", "new": "one\ntwo\r\n" }
+  ],
+  "dry_run": true
+}
+```
+
+The candidate is `first\r\none\ntwo\r\n`. The flag applies to the starting
+revision for this request only. The batch can temporarily have a single line
+ending style. After application `workspace_read` reports the actual resulting
+`eol`, including `none` if all line breaks were removed.
+
+- Copy exact anchors from the current revision. Include both characters when
+  replacing a CRLF. A match beginning or ending inside a CRLF fails.
+- Write LF as `\n` and CRLF as `\r\n` in JSON. The editor leaves surrounding
+  bytes, encoding and BOM intact and never guesses a line ending.
+- A bare CR in the source or replacement returns `mixed_eol`. The opt-in
+  retains the existing restrictions for a uniform LF or CRLF input.
+- The same SHA, exact occurrence count and rollback checks apply. An invalid
+  later edit leaves the entire starting revision intact.
+
+Native callers can use `cdx_document_edit_utf8_ex` and
+`cdx_document_edit_batch_utf8_ex` with `preserve_mixed_eol=1`. Existing C
+entry points retain the strict default.
 
 ## Result and difference
 
@@ -95,7 +127,7 @@ the resulting memory SHA after application. `dirty_in_memory` and
 | `before` / `after` | Leading text of the respective span, each at most 8192 UTF-8 bytes. |
 | `truncated` | `true` when either span exceeds its preview budget. |
 
-Span boundaries and preview endings respect complete UTF-8 characters. The
+Span boundaries and preview endings respect UTF-8 and CRLF boundaries. The
 difference is a deterministic bounded preview, not a minimal line diff. Text
 between distant edits can be included in the span. A truncated preview does not
 change whether the batch can be applied; inspect full candidate memory after
@@ -109,7 +141,11 @@ across separate CLI invocations.
 
 ## Verification
 
-Run the real stdio acceptance against the just-built executable:
+Run `eng\test.cmd` on Windows or `sh eng/test-linux.sh` on Linux. Both gates
+run `tests/workspace/test_edit_batch.c` for byte preservation, mismatch rollback,
+strict defaults and explicit mixed edits, plus `tests/protocol/test_stdio.c` for
+MCP validation and memory readback. The existing stdio receipt harness can
+also exercise the compiled executable independently.
 
 ```text
 python tests/protocol/edit_batch_stdio.py --executable build/bin/cdx.exe --output build/edit-batch-windows

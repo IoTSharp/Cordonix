@@ -1,4 +1,19 @@
-# Cordonix 0.6.0
+# Cordonix 0.8.0
+
+Agents can now query several kinds of local information in one call and
+check Git output before starting dependent steps.
+
+- [Combined reads](combined-reads.md) support up to 16 independent operations with per-item results.
+- [File metadata](file-metadata.md) lists ZIP32 entries and reads .NET assembly names and versions from files up to 64 MiB without extracting or loading code.
+- [Git assertions and automatic output budgets](execution-assertions.md) let a batch check one exact output line and divide unassigned capture space. A failed check skips later commands. Earlier steps remain in effect.
+- [Mixed line endings](single-document-edit-batches.md) can be preserved explicitly with `preserve_mixed_eol:true`. Existing callers retain the strict default.
+- MCP `tool_info` reports the active profile and advertised tool names. Compare these with the client-visible list after reconnecting. The profiles offer 41 tools in `full`, 33 in `local-code` and 32 in `codex`.
+
+Use the [installation guide](install-update.md) to upgrade. Check the
+[archive attestations](release-signing.md) and open a fresh MCP connection
+before relying on new fields.
+
+## Cordonix 0.6.0
 
 Cordonix 0.6.0 delivers ordered single-document edit batches, explicit MCP tool
 profiles, compact execution results with original-output readback, and two-phase
