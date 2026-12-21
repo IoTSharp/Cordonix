@@ -14,6 +14,13 @@ static const char *text_field(const cdx_json *json, int object, const char *key,
     return json->nodes[node].string;
 }
 
+static int boolean_field(const cdx_json *json, int object, const char *key, int *valid) {
+    int node = cdx_json_get(json, object, key);
+    if (node < 0) return 0;
+    if (json->nodes[node].type != CDX_JSON_BOOL) { *valid = 0; return 0; }
+    return json->nodes[node].boolean;
+}
+
 static unsigned int number_field(const cdx_json *json, int object, const char *key, unsigned int fallback, unsigned int maximum, int *valid) {
     int node = cdx_json_get(json, object, key);
     double value;
@@ -60,6 +67,20 @@ static void raw_base64(cdx_json_output *output, const unsigned char *bytes, size
     cdx_json_raw(output, "\"");
 }
 
+static void comparison_fields(cdx_json_output *output, const cdx_ssh_result *result) {
+    cdx_json_raw(output, ",\"matches\":");
+    cdx_json_raw(output, result->comparison_complete ? (result->matches ? "true" : "false") : "null");
+    cdx_json_raw(output, ",\"files_verified\":"); cdx_json_uint(output, result->files_verified);
+    cdx_json_raw(output, ",\"directories_verified\":"); cdx_json_uint(output, result->directories_verified);
+    cdx_json_raw(output, ",\"verified_bytes\":"); cdx_json_uint(output, result->verified_bytes);
+    cdx_json_raw(output, ",\"difference\":");
+    if (result->difference) cdx_json_quote(output, result->difference, strlen(result->difference));
+    else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"difference_path\":");
+    if (*result->difference_path) cdx_json_quote(output, result->difference_path, strlen(result->difference_path));
+    else cdx_json_raw(output, "null");
+}
+
 static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output, int sftp) {
     cdx_ssh_request request;
     cdx_ssh_result result;
@@ -80,11 +101,7 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     request.proxy = text_field(json, arguments, "proxy", "auto", &valid);
     endpoint(json, arguments, "target", &request.target, 1, &valid);
     endpoint(json, arguments, "bastion", &request.bastion, strcmp(request.route, "direct") != 0, &valid);
-    node = cdx_json_get(json, arguments, "require_root");
-    if (node >= 0) {
-        if (json->nodes[node].type != CDX_JSON_BOOL) valid = 0;
-        else request.require_root = json->nodes[node].boolean;
-    }
+    request.require_root = boolean_field(json, arguments, "require_root", &valid);
     object = cdx_json_get(json, arguments, "interaction");
     if (object >= 0 && json->nodes[object].type != CDX_JSON_OBJECT) valid = 0;
     request.interaction.ready_prompt = text_field(json, object, "ready_prompt", "", &valid);
@@ -100,24 +117,32 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     else if (strcmp(encoding, "utf-8")) valid = 0;
     if (cdx_json_get(json, arguments, "password") >= 0) valid = 0;
     if (sftp) {
-        const char *hex = text_field(json, arguments, "data_hex", "", &valid);
-        size_t length = strlen(hex);
-        int permission = cdx_json_get(json, arguments, "allow_write");
+        request.sftp = &transfer;
         transfer.operation = text_field(json, arguments, "action", "stat", &valid);
         transfer.path = text_field(json, arguments, "path", "", &valid);
+        transfer.allow_write = boolean_field(json, arguments, "allow_write", &valid);
+        if (request.require_root || !*transfer.path) valid = 0;
+        if (!strcmp(transfer.operation, "upload") || !strcmp(transfer.operation, "download") ||
+            !strcmp(transfer.operation, "compare")) {
+            transfer.local_path = text_field(json, arguments, "local_path", "", &valid);
+            transfer.recursive = boolean_field(json, arguments, "recursive", &valid);
+            if (!*transfer.local_path || (!transfer.allow_write && strcmp(transfer.operation, "compare")) ||
+                cdx_json_get(json, arguments, "data_hex") >= 0 || cdx_json_get(json, arguments, "offset") >= 0 ||
+                cdx_json_get(json, arguments, "read_bytes") >= 0) valid = 0;
+        } else if (cdx_json_get(json, arguments, "local_path") >= 0 || cdx_json_get(json, arguments, "recursive") >= 0) valid = 0;
+    }
+    if (sftp && !transfer.local_path) {
+        const char *hex = text_field(json, arguments, "data_hex", "", &valid);
+        size_t length = strlen(hex);
         transfer.read_bytes = number_field(json, arguments, "read_bytes", (unsigned int)request.output_limit_bytes,
             (unsigned int)request.output_limit_bytes, &valid);
-        if (permission >= 0) {
-            if (json->nodes[permission].type != CDX_JSON_BOOL) valid = 0;
-            else transfer.allow_write = json->nodes[permission].boolean;
-        }
         node = cdx_json_get(json, arguments, "offset");
         if (node >= 0) {
             double value = json->nodes[node].number;
             if (json->nodes[node].type != CDX_JSON_NUMBER || value < 0 || value > 9007199254740991.0 || floor(value) != value) valid = 0;
             else transfer.offset = (uint64_t)value;
         }
-        if (request.require_root || length > 2u * CDX_SSH_MAX_SCRIPT || length % 2u) valid = 0;
+        if (length > 2u * CDX_SSH_MAX_SCRIPT || length % 2u) valid = 0;
         if (valid && length) {
             payload = (unsigned char *)malloc(length / 2u);
             if (!payload) valid = 0;
@@ -133,12 +158,16 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
                 payload[i / 2u] = (unsigned char)value;
             }
         }
-        transfer.data = payload; transfer.data_size = length / 2u; request.sftp = &transfer;
+        transfer.data = payload; transfer.data_size = length / 2u;
     }
     if (valid) cdx_ssh_execute(&request, &result);
     else {
         result.status = "validation_error"; result.stage = "validation";
-        result.message = "Use typed SSH fields and credential aliases; plaintext passwords are not accepted"; result.cleanup_complete = 1;
+        result.message = transfer.local_path ?
+            "Use path and local_path without data_hex, offset or read_bytes. Upload and download require allow_write=true." :
+            sftp ? "Invalid SFTP fields. Only upload, download and compare accept local_path and recursive." :
+            "Use typed SSH fields and credential aliases; plaintext passwords are not accepted";
+        result.cleanup_complete = 1;
     }
     cdx_json_output_init(&streams);
     cdx_json_raw(&streams, ",\"stdout\":"); encoded_output(&streams, result.stdout_data, sftp ? 0 : result.stdout_size, decoder, &decoded);
@@ -190,6 +219,7 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
         if (result.file_attribute_flags & 4u) cdx_json_uint(output, result.file_permissions); else cdx_json_raw(output, "null");
         cdx_json_raw(output, ",\"sftp_error\":"); cdx_json_uint(output, result.sftp_error);
         cdx_json_raw(output, ",\"transferred_bytes\":"); cdx_json_uint(output, result.transferred_bytes);
+        if (transfer.local_path) comparison_fields(output, &result);
     }
     if (!decoded) {
         cdx_json_raw(output, ",\"stdout_base64\":"); raw_base64(output, result.stdout_data, result.stdout_size);
@@ -207,5 +237,27 @@ void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancel
 }
 
 const char *cdx_sftp_tool_schema(void) {
-    return "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\",\"description\":\"Native libssh2 SFTP stat, bounded binary read and exclusive new-file write, with direct or SSH direct-tcpip jump transport. Reuses SSH credential aliases and independent host-key pins. Writes require allow_write=true and never overwrite existing paths. No interactive-bastion SFTP, shell client, remote elevation or retry. Windows only; Linux returns not_supported. Remote mutation can remain unknown after timeout/cancel.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"target\",\"path\"],\"properties\":{\"proxy\":{\"type\":\"string\",\"default\":\"auto\",\"description\":\"auto probes local 7890/1080 only after direct network connect fails; direct bypasses; explicit http://127.0.0.1:port or socks5://127.0.0.1:port selects one proxy. No retry after application dispatch.\"},\"action\":{\"type\":\"string\",\"enum\":[\"stat\",\"read\",\"write\"],\"default\":\"stat\",\"description\":\"stat reads attributes, read returns data_hex, write creates a new file.\"},\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\",\"description\":\"direct target or jump through authenticated bastion.\"},\"target\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Target endpoint with verified host key and credential or key file.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Required for jump; independently pinned and authenticated.\"},\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096,\"description\":\"Literal remote path; absolute recommended, relative uses server context.\"},\"data_hex\":{\"type\":\"string\",\"maxLength\":131072,\"description\":\"Write bytes as even-length hex; empty creates an empty file.\"},\"allow_write\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Required true for write; never permits replacing an existing path.\"},\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991,\"description\":\"Zero-based remote byte offset; default 0.\",\"default\":0},\"read_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Read byte cap; default output_limit_bytes, cannot exceed it.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000,\"description\":\"Whole SFTP deadline in milliseconds; default 30000.\",\"default\":30000},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Transfer/capture byte cap; default 65536.\",\"default\":65536}},\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\",\"host_key_sha256\"],\"properties\":{\"host\":{\"type\":\"string\",\"description\":\"Literal IPv4/IPv6 address; DNS names are not accepted.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535,\"description\":\"SSH TCP port; default 22.\",\"default\":22},\"user\":{\"type\":\"string\",\"description\":\"Login user; overrides credential username, required with a key.\"},\"credential\":{\"type\":\"string\",\"description\":\"Windows Generic credential alias; excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\",\"description\":\"Absolute local unencrypted supported key file; excludes credential.\"},\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\",\"description\":\"Independently verified 64-hex SHA256 host-key pin; required.\"}}}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}";
+    return "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\",\"description\":\"Native SFTP over direct or SSH jump. Upload or download with byte verification, or compare read-only. Use local_path and path, plus recursive=true for directories. Up to 256 MiB, 4096 entries and 32 levels. Check matches (null if inconclusive) and difference_path. Writes require allow_write=true and a new destination. No retry on uncertain writes. Windows only, Linux returns not_supported.\","
+        "\"inputSchema\":{\"type\":\"object\",\"required\":[\"target\",\"path\"],\"properties\":{"
+        "\"proxy\":{\"type\":\"string\",\"default\":\"auto\",\"description\":\"auto probes local 7890/1080 only after direct network connect fails; direct bypasses; explicit http://127.0.0.1:port or socks5://127.0.0.1:port selects one proxy. No retry after application dispatch.\"},"
+        "\"action\":{\"type\":\"string\",\"enum\":[\"stat\",\"read\",\"write\",\"upload\",\"download\",\"compare\"],\"default\":\"stat\",\"description\":\"stat reads attributes, read returns data_hex, write creates from hex. Other actions use whole paths.\"},"
+        "\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\",\"description\":\"direct target or jump through authenticated bastion.\"},"
+        "\"target\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Target endpoint with verified host key and credential or key file.\"},"
+        "\"bastion\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Required for jump; independently pinned and authenticated.\"},"
+        "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096,\"description\":\"Exact remote file or directory path. Relative paths use server context.\"},"
+        "\"local_path\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Absolute local path for upload, download or compare only.\",\"maxLength\":32760},"
+        "\"recursive\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Required true for directories on upload, download or compare.\"},"
+        "\"data_hex\":{\"type\":\"string\",\"maxLength\":131072,\"description\":\"Write bytes as even-length hex; empty creates an empty file.\"},"
+        "\"allow_write\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Required true for write, upload or download. No overwrite or merge.\"},"
+        "\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991,\"description\":\"Zero-based remote byte offset; default 0.\",\"default\":0},"
+        "\"read_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Read byte cap; default output_limit_bytes, cannot exceed it.\"},"
+        "\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000,\"description\":\"Whole SFTP deadline in milliseconds; default 30000.\",\"default\":30000},"
+        "\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Inline reads only. Separate limits for file transfers.\",\"default\":65536}},"
+        "\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\",\"host_key_sha256\"],\"properties\":{\"host\":{\"type\":\"string\",\"description\":\"Literal IPv4/IPv6 address; DNS names are not accepted.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535,\"description\":\"SSH TCP port; default 22.\",\"default\":22},\"user\":{\"type\":\"string\",\"description\":\"Login user; overrides credential username, required with a key.\"},\"credential\":{\"type\":\"string\",\"description\":\"Windows Generic credential alias; excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\",\"description\":\"Absolute local unencrypted supported key file; excludes credential.\"},\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\",\"description\":\"Independently verified 64-hex SHA256 host-key pin; required.\"}}}},"
+        "\"allOf\":[{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"compare\"]}}},"
+        "\"then\":{\"required\":[\"local_path\"],\"not\":{\"anyOf\":[{\"required\":[\"data_hex\"]},{\"required\":[\"offset\"]},{\"required\":[\"read_bytes\"]}]}},"
+        "\"else\":{\"not\":{\"anyOf\":[{\"required\":[\"local_path\"]},{\"required\":[\"recursive\"]}]}}},"
+        "{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"write\"]}}},"
+        "\"then\":{\"required\":[\"allow_write\"],\"properties\":{\"allow_write\":{\"const\":true}}}}]},"
+        "\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}";
 }

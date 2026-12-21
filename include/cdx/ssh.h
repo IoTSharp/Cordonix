@@ -37,6 +37,8 @@ typedef struct cdx_sftp_options {
     uint64_t offset;
     size_t read_bytes;
     int allow_write;
+    const char *local_path;
+    int recursive;
 } cdx_sftp_options;
 
 typedef struct cdx_ssh_request {
@@ -77,6 +79,13 @@ typedef struct cdx_ssh_result {
     unsigned long file_permissions;
     unsigned long sftp_error;
     size_t transferred_bytes;
+    size_t files_verified;
+    size_t directories_verified;
+    size_t verified_bytes;
+    int comparison_complete;
+    int matches;
+    const char *difference;
+    char difference_path[4097];
     size_t session_allocations_remaining;
     cdx_proxy_result proxy;
 } cdx_ssh_result;

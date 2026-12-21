@@ -1,5 +1,25 @@
 # Handoff
 
+## Windows SFTP file and directory transfers (0.9.0)
+
+The [SFTP contract](docs/native-sftp.md) adds three actions to the existing
+`full` profile tool. Check a fresh connection's `tools/list` for `local_path`,
+`recursive` and the `upload`, `download` and `compare` actions. The earlier
+0.8.0 schema advertises only `stat`, `read` and `write`.
+
+Use a new destination for either transfer direction. A successful transfer
+includes a content check. On interruption, inspect both paths with read-only
+`compare` before deciding how to handle any partial destination. Local loopback
+checks, installed-client adoption and deployed-server acceptance are separate.
+
+Windows `eng\test.cmd` passed on an isolated rerun. A prior concurrent run
+failed one existing `verify_encoding` EOF cancellation check. A fresh
+`build\bin\cdx.exe --mcp` advertised the six SFTP actions on the 41-tool
+full profile. The [loopback checks](docs/native-sftp.md#run-the-windows-loopback-checks)
+passed 28/28 path checks and 11/11 inline checks on regular and MSVC ASan
+clients. Ubuntu `sh eng/test-linux.sh` passed with the native ripgrep checks
+skipped. SFTP still returns `not_supported` on Linux.
+
 ## Local query and edit support (0.8.0)
 
 The current build adds `batch_read` and `read_metadata` to every profile

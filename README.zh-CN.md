@@ -1,5 +1,7 @@
 # Cordonix
 
+**Cordonix 0.9.0 的 Windows SFTP** 支持[上传、下载和校对文件或目录](docs/native-sftp.md)。用 `local_path` 指定本地绝对路径，用 `path` 指定远端路径，传目录时加 `recursive=true`。上传和下载都需要 `allow_write=true`，只创建新目标，传完自动逐字节校验。两边已有文件时，用 `compare` 只读校对。
+
 **0.8.0** 新增[异构只读批次](docs/combined-reads.md)、[ZIP 和程序集元数据](docs/file-metadata.md)、[Git 输出断言与自动分配输出预算](docs/execution-assertions.md)及[混合换行原样编辑](docs/single-document-edit-batches.md)。使用前先核对当前连接的工具和参数。
 
 **常用命令可以直接选模板。** Git 查差异、查历史，.NET 构建、测试，Docker 查容器、查日志，以及 GitHub 查 PR、查 Issue，共 8 种。使用 `execute_program` 或 `cdx --run`，在 `template` 和 `args` 中任选一种。见[中文示例与实测结果](docs/first-call-reliability.zh-CN.md#八个命令模板)和[完整字段表](docs/mcp-tool-guide.md#command-templates)。
@@ -92,7 +94,7 @@ Git、ripgrep、编译器和 Codex 的 `apply_patch` 仍是配套工具。Cordon
 |---|---|---|
 | Windows 进程核心 | 本地 35 项检查通过，包含子进程环境隔离 | 更广泛应用和长时间负载仍需验证 |
 | 编码与内存文档核心 | 36 项核心检查与 25 项编码/接线边界检查通过 | 外部工具读取磁盘，看不到未提交的内存修改 |
-| CLI 与 MCP | 0.8.0 提供 41 个工具，`local-code` 提供 33 个，`codex` 提供 32 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
+| CLI 与 MCP | 0.9.0 提供 41 个工具，`local-code` 提供 33 个，`codex` 提供 32 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
 | 原生 SSH 客户端 | Windows 实际回环 SSH 协议 27/27；ASan 客户端再次通过；libssh2 静态链接 CNG | 实际部署跳板验收 NOT_RUN；Linux SSH NOT_SUPPORTED；当前后端不支持 Ed25519 |
 | 新文本文件 | 两平台各 20 项原生检查，以及 8 项共享 MCP 检查 | 已有路径不覆盖，父目录必须存在 |
 | Linux | 既有 CI 证据包含 276 项完整检查（含 Git/rg 适配器）；10 月 31 日 WSL 重跑通过 102 项 MCP、17/17 项 Git 适配器，因本机没有原生 rg 将 rg 标记为 `NOT_RUN` | Linux Codex 模型调用仍需认证。ACL/xattr 不支持，多发行版和更长时段仍单独验收 |
@@ -143,7 +145,7 @@ workspace_open -> workspace_read / workspace_search
 | `current_time` | 通过原生实时钟返回带固定 UTC 偏移的 ISO 8601 当前时间，默认 `+08:00`，不启动 PowerShell 或其他 Shell |
 | `ssh` | 内置纯 C SSH 客户端：按 IP 直连、SSH 通道跳板、可配置的交互式跳板；当前为 Windows CNG 后端 |
 | `http` | WinHTTP 原生 HTTP/HTTPS 请求，支持头、正文、代理、有界输出和取消 |
-| `sftp` | 复用 libssh2：文件信息、有界二进制读取、独占创建上传，支持直连和跳板 |
+| `sftp` | Windows 上可直连或经跳板[上传、下载和校对文件或目录](docs/native-sftp.md)，保留 `stat`、有界 `read` 和独占创建的 `write` |
 | `network` | TCP/Telnet 有界收发，以及 MQTT 3.1.1 连接、QoS0 发布 |
 | `serial` | 被动串口枚举和诊断；显式请求后可主动探测、配置和字节收发 |
 | `phone` | 实验性的 Windows 原生配对/删除配对、持续连接、短信、联系人分页、电话控制与有时限等待 |

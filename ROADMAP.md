@@ -1,5 +1,11 @@
 # Cordonix Roadmap
 
+## Windows SFTP (0.9.0)
+
+The [SFTP tool](docs/native-sftp.md) transfers files and directory trees,
+verifies copied bytes and compares existing paths without modifying them.
+The Linux client still reports `not_supported` for SFTP.
+
 ## Local operations (0.8.0)
 
 The current tree supports [mixed line endings](docs/single-document-edit-batches.md),
@@ -347,7 +353,7 @@ NOT_RUN remain explicit in [local proxy routing](docs/local-proxy.md).
 | Item | Decision / local state | Remaining acceptance |
 |---|---|---|
 | CDX-10A HTTP/HTTPS | ✅ WinHTTP native requests; 19 real protocol checks, ASan and system TLS readback PASS | Broader curl features and Linux backend |
-| CDX-10B SFTP | ✅ Existing libssh2 reused; 11 subsystem checks including lost OPEN reply and cancellation, ASan PASS | Large transfers, deployed servers and atomic publication |
+| CDX-10B SFTP | Windows [file and directory transfers](docs/native-sftp.md) with readback verification and read-only comparison. Local loopback passed 28 path checks and 11 inline checks on regular and ASan clients. | Deployed servers, throughput near the transfer limit and atomic remote publication |
 | CDX-10C Serial | 🟡 Passive diagnosis and explicit bounded I/O; 16 native/ASan checks PASS | Physical UART, modem signals and driver cancellation under load NOT_RUN |
 | CDX-10D TCP/Telnet/MQTT | 🟡 24 loopback/ASan checks PASS; MQTT CONNECT/QoS0 subset | MQTT TLS/auth/subscription/QoS1/2 and persistent terminals |
 | CDX-10E FTP/FTPS | ⬜ Evaluated, deferred pending a legacy compatibility requirement | Backend/dependency approval and real FTP fixtures |

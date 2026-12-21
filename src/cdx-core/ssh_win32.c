@@ -1,46 +1,21 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include "cdx/ssh.h"
+#include "ssh_win32_internal.h"
 #include <wincred.h>
 #include <bcrypt.h>
-#include <libssh2.h>
-#include <libssh2_sftp.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
-#define SSH_POLLS 60000u
 #define SSH_LOGIN_BYTES 32768u
-
-typedef struct ssh_secret {
-    char user[256];
-    char *password;
-    char *key;
-    size_t key_size;
-} ssh_secret;
-
-typedef struct ssh_context {
-    const cdx_ssh_request *request;
-    cdx_ssh_result *result;
-    uint64_t deadline;
-    unsigned int polls;
-    SOCKET socket;
-    LIBSSH2_SESSION *bastion, *target;
-    LIBSSH2_CHANNEL *forward, *channel;
-    LIBSSH2_SFTP *sftp;
-    LIBSSH2_SFTP_HANDLE *sftp_handle;
-    size_t allocations;
-    ssh_secret bastion_secret, target_secret, su_secret;
-} ssh_context;
 
 static int validate(const cdx_ssh_request *request);
 static LIBSSH2_ALLOC_FUNC(session_allocate);
 static LIBSSH2_FREE_FUNC(session_release);
 static LIBSSH2_REALLOC_FUNC(session_resize);
-static int stopped(ssh_context *context, int pause);
 static int connect_socket(ssh_context *context, const cdx_ssh_endpoint *endpoint);
 static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_ssh_endpoint *endpoint, char fingerprint[65], int tunneled);
 static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cdx_ssh_endpoint *endpoint, ssh_secret *secret);
@@ -161,7 +136,10 @@ static int validate(const cdx_ssh_request *request) {
     if (!strcmp(request->action, "sftp")) {
         const cdx_sftp_options *options = request->sftp;
         if (!options || !strcmp(request->route, "interactive") || !options->operation || !options->path ||
-            !*options->path || strlen(options->path) > 4096u || strpbrk(options->path, "\r\n") ||
+            !*options->path || strlen(options->path) > 4096u || strpbrk(options->path, "\r\n")) return 0;
+        if (!strcmp(options->operation, "upload") || !strcmp(options->operation, "download") ||
+            !strcmp(options->operation, "compare")) return cdx_sftp_validate_paths(options);
+        if (options->local_path || options->recursive ||
             (strcmp(options->operation, "stat") && strcmp(options->operation, "read") && strcmp(options->operation, "write")) ||
             !options->read_bytes || options->read_bytes > request->output_limit_bytes || options->data_size > CDX_SSH_MAX_SCRIPT ||
             (options->data_size && !options->data) || (!strcmp(options->operation, "write") && !options->allow_write)) return 0;
@@ -187,17 +165,6 @@ static int validate(const cdx_ssh_request *request) {
         if (line > 2048u) return 0;
     }
     return 1;
-}
-
-static int stopped(ssh_context *context, int pause) {
-    if (context->request->cancellation && WaitForSingleObject(context->request->cancellation, 0) == WAIT_OBJECT_0) {
-        context->result->status = "cancelled"; context->result->message = "SSH operation cancelled"; return 1;
-    }
-    if (++context->polls > SSH_POLLS || GetTickCount64() >= context->deadline) {
-        context->result->status = "timed_out"; context->result->message = "SSH deadline or operation budget reached"; return 1;
-    }
-    if (pause) Sleep(10);
-    return 0;
 }
 
 static int connect_socket(ssh_context *context, const cdx_ssh_endpoint *endpoint) {
@@ -672,6 +639,7 @@ static int run_sftp(ssh_context *context) {
         rc = context->sftp ? 0 : libssh2_session_last_errno(context->target);
     } while (rc == LIBSSH2_ERROR_EAGAIN && !stopped(context, 1));
     if (!context->sftp) return 0;
+    if (options->local_path) return cdx_sftp_transfer(context);
     memset(&attributes, 0, sizeof(attributes));
     result->remote_command_started = 1;
     if (!strcmp(options->operation, "stat")) {

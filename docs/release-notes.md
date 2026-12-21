@@ -1,4 +1,17 @@
-# Cordonix 0.8.0
+# Cordonix 0.9.0
+
+The Windows [SFTP tool](native-sftp.md) now accepts an absolute `local_path`
+and a remote `path`. Use `upload` or `download` with `allow_write=true` and a
+new destination. Set `recursive=true` for a directory, including empty folders.
+The client verifies copied files byte for byte. Use `compare` for a read-only
+check and inspect `difference_path` and `difference` if the two sides differ.
+
+The inline actions remain available. Each side can contain up to 256 MiB
+and 4,096 entries across at most 32 levels. SFTP requires the Windows
+`full` profile. See the [installation guide](install-update.md), then open
+a new MCP connection and check for `local_path` in the `sftp` schema.
+
+## Cordonix 0.8.0
 
 Agents can now query several kinds of local information in one call and
 check Git output before starting dependent steps.

@@ -44,7 +44,7 @@ startup_timeout_sec = 60
 tool_timeout_sec = 300
 ```
 
-`full` 展示该版本的全部工具。0.7.6 的三个档案分别为 39、31、30 项。0.8.0 的 `full` 为 41 项，`local-code` 为 33 项（含
+`full` 展示该版本的全部工具。0.7.6 的三个档案分别为 39、31、30 项。0.8.0 和 0.9.0 的 `full` 均为 41 项，`local-code` 为 33 项（含
 `data_query`），`codex` 为 32 项。更换档案后需新建 MCP 连接，核对
 [`tool_info` 与客户端可见清单](mcp-tool-guide.md#discover-the-connected-contract)。
 显示工具不会授予访问设备、远程主机或修改文件的权限。

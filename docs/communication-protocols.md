@@ -17,7 +17,7 @@ nor external programs launched through `execute_program`.
 | Protocol | Decision | Implementation and first boundary | Further work requires evidence |
 |---|---|---|---|
 | HTTP / HTTPS | Built in now | WinHTTP asynchronous API; typed methods, headers, UTF-8 request body, proxy, binary response, strict TLS validation, timeout/cancel | Streaming, multipart, client certificates and broader authentication |
-| SFTP | Built in now | Existing static libssh2; direct/jump stat, bounded binary read, exclusive create | Large-file streaming, resume, atomic remote publication and directory operations |
+| SFTP | Built in now | Static libssh2 over direct or jump SSH. Stream, verify and compare files or directory trees. Also supports stat, bounded binary read and exclusive create. | Resume, atomic remote publication and deployed-server acceptance |
 | Serial communications | Built in now | Windows COM APIs; passive enumeration/diagnosis, explicit active probe and byte exchange | Physical-device acceptance and device-specific protocols |
 | TCP / Telnet | Built in as bounded diagnostic exchange | Winsock; exact bytes and Telnet IAC negotiation | Persistent interactive terminal, authentication scripting and device-specific command sets |
 | MQTT | Built in as a stated initial subset | MQTT 3.1.1 clean CONNECT and explicit QoS0 PUBLISH | Authentication, TLS, subscriptions, QoS1/2 and reconnect/persistent sessions |

@@ -730,6 +730,24 @@ static int presentation_call(wire_client *client, const char *name, const char *
     cdx_json_free(&response); cdx_json_output_free(&request); return valid;
 }
 
+static int sftp_schema(const cdx_json *json, int schema) {
+    static const char *const actions[] = {"stat", "read", "write", "upload", "download", "compare"};
+    int fields = cdx_json_get(json, schema, "properties");
+    int action = cdx_json_get(json, fields, "action");
+    int values = cdx_json_get(json, action, "enum"), node;
+    size_t i, count = sizeof(actions) / sizeof(actions[0]);
+    if (!string_is(json, action, "default", "stat") ||
+        !string_is(json, cdx_json_get(json, fields, "local_path"), "type", "string") ||
+        !string_is(json, cdx_json_get(json, fields, "recursive"), "type", "boolean") ||
+        values < 0 || json->nodes[values].type != CDX_JSON_ARRAY) return 0;
+    node = json->nodes[values].first;
+    for (i = 0; node >= 0 && i < count && GetTickCount64() < deadline; ++i) {
+        if (json->nodes[node].type != CDX_JSON_STRING || strcmp(json->nodes[node].string, actions[i])) return 0;
+        node = json->nodes[node].next;
+    }
+    return i == count && node < 0;
+}
+
 static int program_fields_schema(const cdx_json *json, int fields, int requirements) {
     static const char *const encodings[] = {"utf-8", "cp936", "gbk"};
     int encoding = cdx_json_get(json, fields, "output_encoding");
@@ -2344,6 +2362,52 @@ cleanup:
     free(paths);
 }
 
+static void sftp_validation_cases(wire_client *client, int pilot) {
+    static const struct { const char *name, *fields; } cases[] = {
+        {"upload needs write consent", "\"action\":\"upload\",\"local_path\":\"C:/sample\""},
+        {"download needs write consent", "\"action\":\"download\",\"local_path\":\"C:/sample\",\"allow_write\":false"},
+        {"comparison needs a local path", "\"action\":\"compare\""},
+        {"local path cannot be empty", "\"action\":\"upload\",\"allow_write\":true,\"local_path\":\"\""},
+        {"recursive must be boolean", "\"action\":\"compare\",\"local_path\":\"C:/sample\",\"recursive\":1"},
+        {"upload excludes even empty hex", "\"action\":\"upload\",\"local_path\":\"C:/sample\",\"allow_write\":true,\"data_hex\":\"\""},
+        {"download excludes offsets", "\"action\":\"download\",\"local_path\":\"C:/sample\",\"allow_write\":true,\"offset\":0"},
+        {"comparison excludes partial reads", "\"action\":\"compare\",\"local_path\":\"C:/sample\",\"read_bytes\":1"},
+        {"hex write excludes local_path", "\"action\":\"write\",\"local_path\":\"C:/sample\",\"allow_write\":true"},
+        {"stat excludes recursive", "\"recursive\":false"},
+#ifdef _WIN32
+        {"comparison needs an absolute path", "\"action\":\"compare\",\"local_path\":\"relative.bin\""},
+        {"comparison rejects multiline paths", "\"action\":\"compare\",\"local_path\":\"C:/sample\\n.bin\""},
+        {"download rejects device paths", "\"action\":\"download\",\"local_path\":\"C:/COM¹.bin\",\"allow_write\":true"},
+#endif
+    };
+    size_t i, count = pilot ? 1u : sizeof(cases) / sizeof(cases[0]);
+    for (i = 0; i < count && GetTickCount64() < deadline; ++i) {
+        char args[384];
+        cdx_json data = {0};
+        int length = snprintf(args, sizeof(args), "{\"target\":{\"host\":\"127.0.0.1\"},\"proxy\":\"direct\","
+            "\"timeout_ms\":500,\"path\":\"/sample\",%s}", cases[i].fields);
+        int valid = length > 0 && (size_t)length < sizeof(args) && tool_call(client, "sftp", args, 1940u + (unsigned)i, &data);
+        int matches = cdx_json_get(&data, 0, "matches");
+        record(cases[i].name, valid && string_is(&data, 0, "status", "validation_error") &&
+            string_is(&data, 0, "remote_outcome", "not_run") && bool_is(&data, "cleanup_complete", 1));
+        if (!i) record("Rejected SFTP upload leaves comparison inconclusive", matches >= 0 &&
+            data.nodes[matches].type == CDX_JSON_NULL && number_is(&data, "verified_bytes", 0));
+        cdx_json_free(&data);
+    }
+    record("SFTP input checks finish within the deadline", i == count);
+#ifndef _WIN32
+    if (!pilot) {
+        cdx_json data = {0};
+        int valid = tool_call(client, "sftp", "{\"target\":{\"host\":\"127.0.0.1\"},\"path\":\"/sample\","
+            "\"action\":\"compare\",\"local_path\":\"/tmp/sample\",\"recursive\":true}", 1955, &data);
+        int matches = cdx_json_get(&data, 0, "matches");
+        record("Linux SFTP comparison remains unsupported and inconclusive", valid && string_is(&data, 0, "status", "not_supported") &&
+            string_is(&data, 0, "remote_outcome", "not_run") && matches >= 0 && data.nodes[matches].type == CDX_JSON_NULL);
+        cdx_json_free(&data);
+    }
+#endif
+}
+
 static void execution_validation_cases(wire_client *client, int pilot) {
     static const struct { const char *args, *detail; } cases[] = {
         {"{\"program\":\"git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":null}", "expect_stdout_line must be a string without CR or LF"},
@@ -3295,7 +3359,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
         unsigned count = 0;
         unsigned tool_limit = pilot ? 1u : 64u;
         int titles_valid = 1, schemas_valid = 1, execution_title = 0, stat_title = 0, discovery_title = 0, current_time_title = 0;
-        int execution_help = 0, read_help = 0, search_help = 0;
+        int execution_help = 0, read_help = 0, search_help = 0, sftp_fields = 0;
         for (; tool >= 0 && count < tool_limit && GetTickCount64() < deadline; tool = response.nodes[tool].next, ++count) {
             int title = cdx_json_get(&response, tool, "title");
             int description = cdx_json_get(&response, tool, "description");
@@ -3313,6 +3377,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             }
             if (string_is(&response, tool, "name", "read_files")) read_help = strstr(help, "1..32") && strstr(help, "262144");
             if (string_is(&response, tool, "name", "search_text")) search_help = strstr(help, "stat") != NULL;
+            if (string_is(&response, tool, "name", "sftp")) sftp_fields = sftp_schema(&response, schema);
             if (string_is(&response, tool, "name", "stat")) stat_title = title >= 0;
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
@@ -3325,10 +3390,12 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             record("MCP execute_program description explains batch fields and budgets", execution_help);
             record("MCP read_files description gives item and byte limits", read_help);
             record("MCP search_text description points to stat for path checks", search_help);
+            record("MCP SFTP advertises file and directory transfer and comparison alongside inline actions", sftp_fields);
         }
     }
     cdx_json_free(&response);
     execution_validation_cases(&client, pilot);
+    sftp_validation_cases(&client, pilot);
     combined_read_cases(&client, pilot);
     metadata_cases(&client, pilot);
     execution_template_cases(&client, pilot);
@@ -3531,11 +3598,17 @@ static void process_query_cases(wire_client *client) {
     cdx_json_free(&data);
 }
 
+#ifdef _WIN32
+#include "sftp_loopback.h"
+#endif
+
 int main(int argc, char **argv) {
 #ifndef _WIN32
     (void)signal(SIGPIPE, SIG_IGN);
     if (getenv("CDX_TEST_ARGV_ONLY")) {
 #else
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--sftp-loopback"))
+        return sftp_loopback(argv[2], argv[3], argc == 5 && !strcmp(argv[4], "--pilot"));
     if (GetEnvironmentVariableW(L"CDX_TEST_ARGV_ONLY", NULL, 0)) {
 #endif
         int i;

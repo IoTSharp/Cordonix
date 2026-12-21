@@ -1,5 +1,10 @@
 # Cordonix
 
+**Cordonix 0.9.0 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
+by passing `local_path` and remote `path`. Set `recursive=true` for a directory.
+Transfers require `allow_write=true`, create a new destination and verify the
+copied bytes. Use `compare` to check an existing pair without writing.
+
 **Cordonix 0.8.0** · [Combine read-only queries](docs/combined-reads.md), [inspect ZIPs and .NET assemblies](docs/file-metadata.md), [assert Git output and allocate batch budgets](docs/execution-assertions.md) or [preserve mixed line endings](docs/single-document-edit-batches.md). Check the connected schemas before using these additions with an installed release.
 
 The native C11 CLI now supports [receipt summaries and strict per-stream decoding](docs/mcp-tool-guide.md#output-encoding-and-process-failures).
@@ -83,7 +88,7 @@ The current source implements explicit `full` (default), `local-code` and `codex
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
 context-efficiency harness. Start `cdx --mcp --tool-profile full` for all 41 tools.
 Use `local-code` for 33 local tools or `codex` for 32 without `data_query`.
-On 0.8.0, compare the `tool_profile` and `advertised_tools`
+On 0.9.0, compare the `tool_profile` and `advertised_tools`
 from MCP `tool_info` with the tools visible to the agent. Inspect the relevant
 signatures before calling them. Profiles control discovery only.
 See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),
@@ -169,7 +174,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 | `current_time` | Read the native realtime clock as ISO 8601 with a fixed UTC offset (default `+08:00`), without PowerShell or another shell |
 | `ssh` | Native C SSH direct, direct-tcpip jump and configurable interactive bastion execution; Windows CNG backend |
 | `http` | Native HTTP/HTTPS requests with WinHTTP, typed headers/body/proxy and bounded asynchronous cancellation |
-| `sftp` | Native libssh2 stat, bounded binary read and exclusive file creation over direct/jump SSH |
+| `sftp` | [Transfer and compare files or directory trees](docs/native-sftp.md) over direct or jump SSH on Windows. Also supports `stat`, bounded `read` and exclusive `write`. |
 | `network` | Bounded TCP/Telnet exchange and MQTT 3.1.1 CONNECT/QoS0 PUBLISH |
 | `serial` | Passive COM enumeration/diagnosis and explicitly requested active probes or byte exchange |
 | `phone` | Experimental native Windows pairing/removal, retained connection, SMS, contact pages, call control and bounded waits |

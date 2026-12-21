@@ -14,7 +14,7 @@ server tool name in `tools/list` is `data_query`. Use the schema actually
 returned, including required fields, enums and bounds. Do not infer support
 from a fixed total tool count or a source checkout's documentation.
 
-The 0.8.0 MCP response includes `tool_profile` and `advertised_tools`
+Since 0.8.0, the MCP response includes `tool_profile` and `advertised_tools`
 (an array of unqualified names). These describe the server before any client
 filtering. Older builds and standalone `--request` results may omit them.
 Discover the client's visible names once, then inspect only the signatures
@@ -49,7 +49,7 @@ connection under its lifecycle owner; do not terminate shared MCP services.
 ## Tool profiles and execution projections
 
 The development executable accepts `cdx --mcp [--tool-profile full|local-code|codex]`.
-In 0.8.0, omission and explicit `full` advertise the same 41 tools, in the same order with
+In 0.9.0, omission and explicit `full` advertise the same 41 tools, in the same order with
 the same schemas. `local-code` advertises 33 tools. It omits `ssh`, `sftp`, `http`,
 `network`, `serial`, `phone`, `screenshot` and `vnc_screenshot`. Every retained
 schema is identical to full. Selection is fixed for that process; start a new
@@ -299,7 +299,8 @@ build does not change an existing connection.
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
 | Release a memory document | `workspace_close`: `document_id` | Dirty memory requires a successful commit or explicit `discard:true`. |
 | Probe or execute SSH | `ssh`: `target`; execute also needs `script` and verified authentication | Windows only. Direct/jump/interactive routes have different trust and prompt requirements. |
-| Read/write remote file bytes | `sftp`: pinned/authenticated `target`, remote `path` | Windows only. Default stat; read returns hex; write needs `allow_write:true` and an absent path. |
+| Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with a pinned and authenticated `target`, remote `path`, absolute `local_path` and `action` | Windows only. Use `recursive:true` for directories. `upload` and `download` require `allow_write:true` and a new destination. `compare` is read-only. |
+| Inspect a remote file or send inline bytes | `sftp` with a pinned and authenticated `target` and remote `path` | Windows only. The default is `stat`. `read` returns hex. `write` takes `data_hex`, `allow_write:true` and an absent path. |
 | Make an HTTP request | `http`: `url` | Windows only. No automatic redirects/cookies/auth; transport success and HTTP status differ. |
 | Exchange TCP/Telnet/MQTT data | `network`: literal IP `host`, `port` | Windows only. Explicit send permission; no application-delivery claim or TLS fallback. |
 | Inspect or use a serial port | `serial`: default `{}` lists ports; other actions need `port` | Windows only. Sending and line configuration are separate opt-ins. |
@@ -354,6 +355,14 @@ authenticated endpoint, and an independently verified host-key pin. A probe
 does not authenticate the target or establish trust by itself. Interactive
 routes require the bastion's pin plus caller-supplied ready/shell prompts and
 selection template; the selected target omits private_key_path/host_key_sha256.
+
+For SFTP path transfers, check that the connected `sftp` schema includes
+`local_path` and the intended action. Older versions expose only inline
+operations. Omit `data_hex`, `offset` and `read_bytes` when transferring or
+comparing paths. Transfers include readback verification. Check for
+`status=completed` and `matches=true`. For a mismatch, inspect `difference`
+and `difference_path`. See [examples and limits](native-sftp.md).
+
 For `phone`, only adapters/devices/discover/connection_status omit a device
 address; discovery requires at least 2000 ms. sms_read/read_code/wait_sms use
 the prior sms_list snapshot SHA and identical paging settings.

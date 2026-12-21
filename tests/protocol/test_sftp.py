@@ -1,9 +1,10 @@
 """Native SFTP acceptance against a real loopback SSH/SFTP server."""
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
-import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,18 +26,48 @@ class Subsystem(paramiko.SFTPServer):
 
 class Files(paramiko.SFTPServerInterface):
     def path(self, name):
-        if name not in ('/fixture.bin', '/created.bin', '/lost-open.bin', '/slow.bin'):
+        if (len(name) > 1024 or not name.startswith('/') or '//' in name or '\\' in name or
+                ':' in name or '..' in name.split('/')):
             raise OSError(2, 'not found')
-        return Path(self.server_root) / name[1:]
+        path = self.server_root / name[1:]
+        if not path.resolve().is_relative_to(self.server_root):
+            raise OSError(2, 'not found')
+        return path
 
     def __init__(self, server, *args, root, **kwargs):
         super().__init__(server, *args, **kwargs)
-        self.server_root = root
+        self.server_root = Path(root).resolve()
         self.transport = server.transport
 
     def stat(self, path):
         try:
             return paramiko.SFTPAttributes.from_stat(self.path(path).stat())
+        except OSError as error:
+            return paramiko.SFTPServer.convert_errno(error.errno)
+
+    lstat = stat
+
+    def mkdir(self, path, attr):
+        try:
+            self.path(path).mkdir()
+            return paramiko.SFTP_OK
+        except OSError as error:
+            return paramiko.SFTPServer.convert_errno(error.errno)
+
+    def list_folder(self, path):
+        try:
+            if path == '/unsafe':
+                return [paramiko.SFTPAttributes.from_stat(self.path('/fixture.bin').stat(), '..\\escape.bin')]
+            if path == '/case':
+                info = self.path('/fixture.bin').stat()
+                return [paramiko.SFTPAttributes.from_stat(info, 'File'), paramiko.SFTPAttributes.from_stat(info, 'file')]
+            entries = []
+            for child in itertools.islice(self.path(path).iterdir(), 65):
+                fixture.budget()
+                if len(entries) == 64:
+                    return paramiko.SFTP_FAILURE
+                entries.append(paramiko.SFTPAttributes.from_stat(child.lstat(), child.name))
+            return entries
         except OSError as error:
             return paramiko.SFTPServer.convert_errno(error.errno)
 
@@ -57,6 +88,14 @@ class Files(paramiko.SFTPServerInterface):
                         fixture.STOP.wait(2)
                         return super().read(offset, length)
                 handle = Delayed(flags)
+            if path == '/corrupt.bin':
+                class CorruptReadback(paramiko.SFTPHandle):
+                    def read(self, offset, length):
+                        data = super().read(offset, length)
+                        if offset == 0 and data:
+                            return bytes([data[0] ^ 1]) + data[1:]
+                        return data
+                handle = CorruptReadback(flags)
             handle.readfile = file
             if flags & os.O_WRONLY:
                 handle.writefile = file
@@ -65,7 +104,6 @@ class Files(paramiko.SFTPServerInterface):
             return paramiko.SFTPServer.convert_errno(error.errno)
 
 
-original = fixture.connection
 def connection(sock, cwd):
     transport = paramiko.Transport(sock)
     fixture.TRANSPORTS.append(transport)
@@ -95,8 +133,13 @@ def main():
     listener.bind(('127.0.0.1', 0))
     listener.listen(16)
     client = None
-    with tempfile.TemporaryDirectory(prefix='cordonix-sftp-fixture-') as cwd:
+    build = Path(__file__).resolve().parents[2] / 'build'
+    with tempfile.TemporaryDirectory(dir=build, prefix='cordonix-sftp-fixture-') as workspace:
         try:
+            cwd = Path(workspace, 'server')
+            cwd.mkdir()
+            (cwd / 'unsafe').mkdir()
+            (cwd / 'case').mkdir()
             content = b'\x00\xff\r\n' + '中文 $()'.encode()
             Path(cwd, 'fixture.bin').write_bytes(content)
             Path(cwd, 'slow.bin').write_bytes(content)
@@ -144,6 +187,18 @@ def main():
             result = call(dict(base,action='read',path='/slow.bin'),cancel=True)
             check('opened SFTP handle is freed after MCP cancellation', result['status']=='cancelled' and result['remote_outcome']=='unknown' and result['cleanup_complete'] and result['session_allocations_remaining']==0, result)
             client.close()
+            if len(sys.argv) >= 3:
+                local = Path(workspace, 'client')
+                local.mkdir()
+                args = [str(Path(sys.argv[2]).resolve()), '--sftp-loopback',
+                        str(Path(sys.argv[1]).resolve()), json.dumps(target), *sys.argv[3:]]
+                fixture.budget()
+                driver = subprocess.Popen(args, cwd=local, creationflags=subprocess.CREATE_NO_WINDOW,
+                                          stdout=sys.stdout, stderr=sys.stderr)
+                fixture.PROCESSES.append(driver)
+                print(f'SFTP driver pid={driver.pid} parent={os.getpid()} started={time.time()} args={args}', flush=True)
+                if driver.wait(timeout=min(45, fixture.DEADLINE - time.monotonic())):
+                    raise RuntimeError('native SFTP loopback checks failed')
         finally:
             fixture.STOP.set()
             listener.close()
