@@ -1,4 +1,4 @@
-# Cordonix 0.9.0
+# Cordonix 0.9.1
 
 The Windows [SFTP tool](native-sftp.md) now accepts an absolute `local_path`
 and a remote `path`. Use `upload` or `download` with `allow_write=true` and a

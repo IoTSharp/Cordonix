@@ -1,6 +1,6 @@
 # Cordonix Roadmap
 
-## Windows SFTP (0.9.0)
+## Windows SFTP (0.9.1)
 
 The [SFTP tool](docs/native-sftp.md) transfers files and directory trees,
 verifies copied bytes and compares existing paths without modifying them.

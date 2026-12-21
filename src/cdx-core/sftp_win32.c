@@ -16,7 +16,7 @@ typedef struct item {
     uint64_t size;
     unsigned depth;
     int directory;
-    char name[];
+    char *name;
 } item;
 
 typedef struct tree {
@@ -159,6 +159,8 @@ static int add_entry(transfer *t, tree *list, const char *relative, unsigned dep
     size_t length = strlen(relative) + 1u;
     item *entry = (item *)calloc(1, sizeof(item) + length);
     if (!entry) return fail(t, "io_error", "Cannot allocate directory entry");
+    /* Store the name in the same allocation without MSVC 2022's C4200 flexible array diagnostic. */
+    entry->name = (char *)(entry + 1);
     memcpy(entry->name, relative, length);
     entry->depth = depth;
     list->entries[list->count++] = entry;

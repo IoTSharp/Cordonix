@@ -1,6 +1,6 @@
 # Handoff
 
-## Windows SFTP file and directory transfers (0.9.0)
+## Windows SFTP file and directory transfers (0.9.1)
 
 The [SFTP contract](docs/native-sftp.md) adds three actions to the existing
 `full` profile tool. Check a fresh connection's `tools/list` for `local_path`,

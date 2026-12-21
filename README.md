@@ -1,6 +1,6 @@
 # Cordonix
 
-**Cordonix 0.9.0 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
+**Cordonix 0.9.1 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
 by passing `local_path` and remote `path`. Set `recursive=true` for a directory.
 Transfers require `allow_write=true`, create a new destination and verify the
 copied bytes. Use `compare` to check an existing pair without writing.
@@ -88,7 +88,7 @@ The current source implements explicit `full` (default), `local-code` and `codex
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded
 context-efficiency harness. Start `cdx --mcp --tool-profile full` for all 41 tools.
 Use `local-code` for 33 local tools or `codex` for 32 without `data_query`.
-On 0.9.0, compare the `tool_profile` and `advertised_tools`
+On 0.9.1, compare the `tool_profile` and `advertised_tools`
 from MCP `tool_info` with the tools visible to the agent. Inspect the relevant
 signatures before calling them. Profiles control discovery only.
 See the [usage contract](docs/mcp-tool-guide.md#tool-profiles-and-execution-projections),

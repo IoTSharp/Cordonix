@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-## 0.9.0 - 2026-12-21
+## 0.9.1 - 2026-12-21
 
+- Fixed a Windows build failure with Visual Studio 2022. The v0.9.0 tag did not produce a published package.
 - Added Windows SFTP `upload`, `download` and read-only `compare` for files and directory trees. Transfers stream directly between `local_path` and remote `path`, create a new destination and verify the contents. A mismatch identifies the first differing path and reason.
 
 ## 0.8.0 - 2026-12-20

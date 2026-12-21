@@ -49,7 +49,7 @@ connection under its lifecycle owner; do not terminate shared MCP services.
 ## Tool profiles and execution projections
 
 The development executable accepts `cdx --mcp [--tool-profile full|local-code|codex]`.
-In 0.9.0, omission and explicit `full` advertise the same 41 tools, in the same order with
+In 0.9.1, omission and explicit `full` advertise the same 41 tools, in the same order with
 the same schemas. `local-code` advertises 33 tools. It omits `ssh`, `sftp`, `http`,
 `network`, `serial`, `phone`, `screenshot` and `vnc_screenshot`. Every retained
 schema is identical to full. Selection is fixed for that process; start a new
