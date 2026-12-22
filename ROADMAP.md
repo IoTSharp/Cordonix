@@ -1,5 +1,11 @@
 # Cordonix Roadmap
 
+## WinGet distribution
+
+The [0.9.1 submission](https://github.com/microsoft/winget-pkgs/pull/513132)
+targets first-time inclusion. Track moderator approval, merge and public
+indexing separately from [manifest generation](docs/winget.md).
+
 ## Windows SFTP (0.9.1)
 
 The [SFTP tool](docs/native-sftp.md) transfers files and directory trees,

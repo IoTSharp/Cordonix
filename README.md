@@ -82,7 +82,7 @@ Verified release: [v0.3.1 on GitHub](https://github.com/IoTSharp/Cordonix/releas
 
 [![Windows checks](https://github.com/IoTSharp/Cordonix/actions/workflows/ci.yml/badge.svg)](https://github.com/IoTSharp/Cordonix/actions/workflows/ci.yml)
 
-[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Install/update](docs/install-update.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Install/update](docs/install-update.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Privacy](https://github.com/IoTSharp/Cordonix/blob/main/PRIVACY.md)
 
 The current source implements explicit `full` (default), `local-code` and `codex` MCP tool profiles,
 opt-in `execute_program` full/summary results with captured-byte log readback, and a bounded

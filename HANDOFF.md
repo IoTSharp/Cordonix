@@ -1,5 +1,13 @@
 # Handoff
 
+## WinGet review for 0.9.1
+
+Use [the WinGet guide](docs/winget.md) to regenerate the three manifests for
+[PR #513132](https://github.com/microsoft/winget-pkgs/pull/513132). The
+templates use schema 1.28.0 and link the [privacy policy](https://github.com/IoTSharp/Cordonix/blob/main/PRIVACY.md).
+The upstream package directory determines the proposed PR title. A release
+tag alone does not establish WinGet catalog availability.
+
 ## Windows SFTP file and directory transfers (0.9.1)
 
 The [SFTP contract](docs/native-sftp.md) adds three actions to the existing

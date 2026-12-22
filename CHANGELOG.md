@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updated WinGet manifests to schema 1.28.0, linked the [privacy policy](https://github.com/IoTSharp/Cordonix/blob/main/PRIVACY.md) and based submission titles on the upstream package directory.
+
 ## 0.9.1 - 2026-12-21
 
 - Fixed a Windows build failure with Visual Studio 2022. The v0.9.0 tag did not produce a published package.

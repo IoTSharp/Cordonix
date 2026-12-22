@@ -5,6 +5,14 @@ a portable application with the `cdx` command alias. The initial submission and
 each subsequent version must pass the Microsoft community repository's checks
 and review before appearing in the public WinGet source.
 
+The [0.9.1 submission](https://github.com/microsoft/winget-pkgs/pull/513132)
+uses the published Windows archive. Its privacy notice covers the data
+available to callers, network and device access, local storage and update
+settings. See the [privacy policy](https://github.com/IoTSharp/Cordonix/blob/main/PRIVACY.md)
+and [WinGet policy 1.5.1](https://learn.microsoft.com/en-us/windows/package-manager/package/windows-package-manager-policies#151).
+
+## Earlier submissions
+
 The 0.3.0 submission is [PR #472173](https://github.com/microsoft/winget-pkgs/pull/472173).
 On 2026-11-06 its manifest, URL, catalog and Installers Scan checks passed, but
 Installation Validation failed with `Validation-Defender-Error`. The public
@@ -51,6 +59,8 @@ validation. PR #468155 remains open with `REVIEW_REQUIRED` and
 `mergeStateStatus=BLOCKED` while review is pending; it has not merged,
 so official WinGet catalog lookup remains pending.
 
+## Installation
+
 Once the initial submission is merged and indexed:
 
 ```powershell
@@ -59,10 +69,10 @@ winget upgrade --id IoTSharp.Cordonix --exact --source winget
 ```
 
 WinGet manages its own installation and upgrades. Configure an MCP client to use
-that installation separately. The bootstrap installation under
-`%LOCALAPPDATA%\Cordonix`, its stable launcher and its hourly update task are a
-separate installation; publishing a WinGet manifest does not switch that client
-configuration or add another updater to it.
+that installation separately. The [native launcher](install-update.md) under
+`%LOCALAPPDATA%\Cordonix` checks for updates on the first launch of the day
+by default. Installing the portable WinGet package leaves that configuration
+unchanged.
 
 ## Release automation
 
@@ -75,6 +85,13 @@ archive and checksum, checks SHA-256 and the root `cdx.exe`, then renders the
 three source templates under `install/winget/`. Generated manifests and receipts
 belong under ignored `build/winget/<version>/`; edit the templates and regenerate
 instead of modifying generated YAML.
+
+Each template uses schema 1.28.0 in both the language server header and
+`ManifestVersion`. The default locale supplies `PrivacyUrl`. The generator
+checks the package directory on Microsoft's `master` branch. It proposes
+`New package` until a manifest is merged there, then uses `Update`.
+The receipt records the proposed title and upstream revision. Running the
+workflow again reports an existing PR without rewriting its branch or title.
 
 Without `WINGET_TOKEN`, the workflow uploads the generated manifests for review.
 With the repository Actions secret `WINGET_TOKEN`, it also creates a version
