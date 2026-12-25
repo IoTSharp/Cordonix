@@ -340,6 +340,25 @@ static int write_channel(ssh_context *context, const char *data, size_t length) 
     return offset == length;
 }
 
+static int wait_for_io(ssh_context *context, LIBSSH2_SESSION *session) {
+    int directions = libssh2_session_block_directions(session);
+    fd_set readfds, writefds;
+    struct timeval timeout;
+    uint64_t remaining;
+    int selected;
+    FD_ZERO(&readfds); FD_ZERO(&writefds);
+    if (context->socket == INVALID_SOCKET) return 0;
+    if (directions & LIBSSH2_SESSION_BLOCK_INBOUND) FD_SET(context->socket, &readfds);
+    if (directions & LIBSSH2_SESSION_BLOCK_OUTBOUND) FD_SET(context->socket, &writefds);
+    remaining = context->deadline > GetTickCount64() ? context->deadline - GetTickCount64() : 0;
+    if (remaining > 100u) remaining = 100u;
+    timeout.tv_sec = (long)(remaining / 1000u);
+    timeout.tv_usec = (long)((remaining % 1000u) * 1000u);
+    if (!directions) { Sleep(10); return 1; }
+    selected = select(0, &readfds, &writefds, NULL, &timeout);
+    return selected != SOCKET_ERROR;
+}
+
 static int append_output(ssh_context *context, int stream, const char *data, size_t length) {
     cdx_ssh_result *result = context->result;
     size_t remaining = context->request->output_limit_bytes - result->stdout_size - result->stderr_size;
@@ -379,7 +398,9 @@ static int run_command(ssh_context *context) {
             else if (got < 0 && got != LIBSSH2_ERROR_EAGAIN) return 0;
         }
         if (!progress && libssh2_channel_eof(context->channel)) break;
-        if (!progress && stopped(context, 1)) return 0;
+        if (!progress) {
+            if (stopped(context, 0) || !wait_for_io(context, context->target)) return 0;
+        }
     }
     do {
         if (stopped(context, 0)) return 0;
