@@ -76,7 +76,7 @@ static void openssh_result(cdx_ssh_result *result, cdx_exec_result *client) {
 static void openssh_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
     static const char guard[] = "test \"$(id -u)\" -eq 0 || exit 77\n";
     const cdx_ssh_endpoint *target = &request->target;
-    char port[6], known_hosts[4140];
+    char port[sizeof("4294967295")], known_hosts[4140];
     static const char *const defaults[] = {
         "-T", "-a", "-x", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no",
         "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oControlMaster=no", "-oControlPath=none",
