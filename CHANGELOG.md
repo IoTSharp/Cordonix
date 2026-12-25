@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-26
+
+- Added opt-in `ssh` execution through the installed OpenSSH client on Windows
+  and Linux with strict host verification, inherited aliases and bounded stdin.
+  Native SSH reports the host key type and separates authentication from a probe.
+- Improved the Windows native SSH output reader and added 128 KiB loopback coverage.
+- Kept OpenSSH client exit 255 and interrupted requests with uncertain dispatch
+  separate from confirmed remote exit codes.
+
 - Updated WinGet manifests to schema 1.28.0, linked the [privacy policy](https://github.com/IoTSharp/Cordonix/blob/main/PRIVACY.md) and based submission titles on the upstream package directory.
 
 ## 0.9.1 - 2026-12-21

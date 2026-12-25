@@ -1,5 +1,9 @@
 # Cordonix
 
+**Cordonix 0.10.0 · System OpenSSH** · Select [`backend=openssh`](docs/native-ssh.md) for
+existing host aliases, Ed25519 identities or an SSH agent on Windows and Linux.
+The default Windows client retains explicit IP addresses and host-key pins.
+
 **Cordonix 0.9.1 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
 by passing `local_path` and remote `path`. Set `recursive=true` for a directory.
 Transfers require `allow_write=true`, create a new destination and verify the
@@ -172,7 +176,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 |---|---|
 | `tool_info` | Version, platform, document counters and the MCP server's active profile and advertised tool names |
 | `current_time` | Read the native realtime clock as ISO 8601 with a fixed UTC offset (default `+08:00`), without PowerShell or another shell |
-| `ssh` | Native C SSH direct, direct-tcpip jump and configurable interactive bastion execution; Windows CNG backend |
+| `ssh` | Native Windows SSH for direct, jump and interactive bastion routes. Optional system OpenSSH for noninteractive execution on Windows and Linux. |
 | `http` | Native HTTP/HTTPS requests with WinHTTP, typed headers/body/proxy and bounded asynchronous cancellation |
 | `sftp` | [Transfer and compare files or directory trees](docs/native-sftp.md) over direct or jump SSH on Windows. Also supports `stat`, bounded `read` and exclusive `write`. |
 | `network` | Bounded TCP/Telnet exchange and MQTT 3.1.1 CONNECT/QoS0 PUBLISH |
@@ -217,7 +221,10 @@ Native communication tools use Windows system APIs plus the existing static libs
 
 Network tools now default to `proxy="auto"`: direct network connection first, then bounded probing of local ports 7890/1080 with actual HTTP CONNECT/SOCKS5 verification after a connection failure. `proxy="direct"` opts out; an explicit proxy selects one route. Target authentication/TLS/host-key errors, HTTP status errors and uncertain dispatched operations do not trigger replay. See [local proxy routing](docs/local-proxy.md). COM device access remains local.
 
-The development `ssh` tool embeds a C SSH client with static libssh2 and Windows CNG. It supports direct IP connections, a second SSH session through a bastion's direct-tcpip channel, and configurable PTY target selection. Authentication uses Windows credential aliases or supported private keys. See [native SSH](docs/native-ssh.md) for host-key pinning, remote-outcome semantics, examples and the Windows/platform validation boundary. This capability is separate from the installed release cited above.
+For SSH, check the connected tool schema before choosing a backend. The Windows
+native client uses static libssh2 and CNG. The optional system OpenSSH client
+uses trusted local configuration and strict host-key checks. See [SSH client
+selection and validation](docs/native-ssh.md).
 
 `execute_program` owns one bounded invocation. When its root process exits, Cordonix cleans up remaining owned processes even after exit code 0. Start persistent browsers, daemons and services through their existing lifecycle owner. `completed` confirms the command's exit status; it does not promise that a launched browser remains open. Results expose `active_processes_before_cleanup` and `active_processes_after_cleanup` alongside `cleanup_complete`.
 

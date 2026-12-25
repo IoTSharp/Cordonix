@@ -103,19 +103,27 @@ static int wire_send(wire_client *client, const char *text, size_t length) {
 }
 
 static int wire_read(wire_client *client, cdx_json *json) {
-    char bytes[131072];
-    size_t used = 0;
-    unsigned iteration;
+    char bytes[4096];
+    cdx_json_output frame;
+    int valid = 0;
     ULONGLONG local_deadline = GetTickCount64() + 4000;
     memset(json, 0, sizeof(*json));
-    for (iteration = 0; iteration < sizeof(bytes) && GetTickCount64() < local_deadline && GetTickCount64() < deadline; ++iteration) {
-        DWORD available = 0, got;
-        if (!PeekNamedPipe(client->output, NULL, 0, NULL, &available, NULL)) return 0;
+    cdx_json_output_init(&frame);
+    /* Embedded JSON can expand 128 KiB of SSH output. Leave the next frame in the pipe. */
+    for (unsigned i = 0; i < 8192 && GetTickCount64() < local_deadline && GetTickCount64() < deadline; ++i) {
+        DWORD available = 0, got, take;
+        char *newline;
+        if (!PeekNamedPipe(client->output, bytes, sizeof(bytes), &available, NULL, NULL)) break;
         if (!available) { Sleep(10); continue; }
-        if (used + 1 >= sizeof(bytes) || !ReadFile(client->output, bytes + used, 1, &got, NULL) || got != 1) return 0;
-        if (bytes[used++] == '\n') return cdx_json_parse(json, bytes, used);
+        newline = memchr(bytes, '\n', available);
+        take = newline ? (DWORD)(newline - bytes) + 1u : available;
+        if (frame.size + take > 1024u * 1024u || !ReadFile(client->output, bytes, take, &got, NULL) || got != take) break;
+        cdx_json_rawn(&frame, bytes, got);
+        if (frame.failed) break;
+        if (newline) { valid = cdx_json_parse(json, frame.data, frame.size); break; }
     }
-    return 0;
+    cdx_json_output_free(&frame);
+    return valid;
 }
 #else
 typedef struct process_identity {
@@ -3359,7 +3367,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
         unsigned count = 0;
         unsigned tool_limit = pilot ? 1u : 64u;
         int titles_valid = 1, schemas_valid = 1, execution_title = 0, stat_title = 0, discovery_title = 0, current_time_title = 0;
-        int execution_help = 0, read_help = 0, search_help = 0, sftp_fields = 0;
+        int execution_help = 0, read_help = 0, search_help = 0, sftp_fields = 0, ssh_fields = 0;
         for (; tool >= 0 && count < tool_limit && GetTickCount64() < deadline; tool = response.nodes[tool].next, ++count) {
             int title = cdx_json_get(&response, tool, "title");
             int description = cdx_json_get(&response, tool, "description");
@@ -3378,6 +3386,17 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (string_is(&response, tool, "name", "read_files")) read_help = strstr(help, "1..32") && strstr(help, "262144");
             if (string_is(&response, tool, "name", "search_text")) search_help = strstr(help, "stat") != NULL;
             if (string_is(&response, tool, "name", "sftp")) sftp_fields = sftp_schema(&response, schema);
+            if (string_is(&response, tool, "name", "ssh")) {
+                int properties = cdx_json_get(&response, schema, "properties");
+                int backend = cdx_json_get(&response, properties, "backend");
+                int choices = cdx_json_get(&response, backend, "enum");
+                int first = choices < 0 ? -1 : response.nodes[choices].first;
+                int second = first < 0 ? -1 : response.nodes[first].next;
+                ssh_fields = string_is(&response, backend, "default", "native") && second >= 0 &&
+                    response.nodes[first].type == CDX_JSON_STRING && !strcmp(response.nodes[first].string, "native") &&
+                    response.nodes[second].type == CDX_JSON_STRING && !strcmp(response.nodes[second].string, "openssh") &&
+                    string_is(&response, cdx_json_get(&response, properties, "known_hosts_path"), "type", "string");
+            }
             if (string_is(&response, tool, "name", "stat")) stat_title = title >= 0;
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
@@ -3391,6 +3410,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             record("MCP read_files description gives item and byte limits", read_help);
             record("MCP search_text description points to stat for path checks", search_help);
             record("MCP SFTP advertises file and directory transfer and comparison alongside inline actions", sftp_fields);
+            record("MCP SSH advertises optional system OpenSSH and keeps native as default", ssh_fields);
         }
     }
     cdx_json_free(&response);
@@ -3511,6 +3531,19 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
 
 
 static void ssh_cases(wire_client *client) {
+    static const char *const invalid[] = {
+        "\"target\":{\"host\":\"-V\"}", "\"target\":{\"host\":\"host -oOption\"}",
+        "\"target\":{\"host\":\"a@b\"}", "\"target\":{\"host\":\"$(hostname)\"}",
+        "\"target\":{\"host\":\"alias:2222\"}", "\"target\":{\"host\":\"alias\\n\"}",
+        "\"target\":{\"host\":\"alias\",\"port\":0}", "\"target\":{\"host\":\"alias\",\"user\":\"-V\"}",
+        "\"target\":{\"host\":\"alias\",\"password\":\"forbidden\"}",
+        "\"target\":{\"host\":\"alias\",\"credential\":\"unused\"}",
+        "\"target\":{\"host\":\"alias\",\"private_key_path\":\"relative\"}",
+        "\"target\":{\"host\":\"alias\",\"host_key_sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+        "\"target\":{\"host\":\"alias\"},\"bastion\":{}", "\"target\":{\"host\":\"alias\"},\"interaction\":{}",
+        "\"target\":{\"host\":\"alias\"},\"proxy\":\"http://127.0.0.1:7890\"",
+        "\"target\":{\"host\":\"alias\"},\"known_hosts_path\":\"relative\""
+    };
     cdx_json data;
     int valid;
     memset(&data, 0, sizeof(data));
@@ -3519,6 +3552,31 @@ static void ssh_cases(wire_client *client) {
     cdx_json_free(&data);
     valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\",\"port\":0}}", 1921, &data);
     record("MCP native SSH validates port bounds before connecting", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    size_t checked = 0;
+    for (; checked < sizeof(invalid) / sizeof(invalid[0]) && GetTickCount64() < deadline; ++checked) {
+        char args[512];
+        int length = snprintf(args, sizeof(args), "{\"backend\":\"openssh\",\"action\":\"execute\",\"script\":\"id\\n\",%s}", invalid[checked]);
+        valid = length > 0 && (size_t)length < sizeof(args) && tool_call(client, "ssh", args, 2000u + (unsigned)checked, &data);
+        record("OpenSSH rejects invalid values or unsupported trust inputs before spawn", valid &&
+            string_is(&data, 0, "status", "validation_error") && string_is(&data, 0, "remote_outcome", "not_run") &&
+            bool_is(&data, "target_authenticated", 0) && bool_is(&data, "cleanup_complete", 1));
+        cdx_json_free(&data);
+    }
+    record("OpenSSH input checks finish within the deadline", checked == sizeof(invalid) / sizeof(invalid[0]));
+    valid = tool_call(client, "ssh", "{\"backend\":\"openssh\",\"target\":{\"host\":\"alias\"}}", 1923, &data);
+    record("OpenSSH never turns a probe into login", valid && string_is(&data, 0, "status", "validation_error") &&
+        string_is(&data, 0, "remote_outcome", "not_run"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"backend\":\"unknown\",\"target\":{\"host\":\"127.0.0.1\"}}", 1924, &data);
+    record("Unknown SSH backend cannot trigger a native connection", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"known_hosts_path\":\"x\",\"target\":{\"host\":\"127.0.0.1\"}}", 1925, &data);
+    record("Native SSH never ignores requested OpenSSH trust file", valid && string_is(&data, 0, "backend", "native") &&
+        string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "sftp", "{\"backend\":\"openssh\",\"target\":{\"host\":\"127.0.0.1\"},\"path\":\"/file\"}", 1926, &data);
+    record("OpenSSH backend is not an implicit SFTP transport", valid && string_is(&data, 0, "status", "validation_error"));
     cdx_json_free(&data);
 #ifndef _WIN32
     valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\"}}", 1922, &data);
@@ -3600,6 +3658,7 @@ static void process_query_cases(wire_client *client) {
 
 #ifdef _WIN32
 #include "sftp_loopback.h"
+#include "ssh_loopback.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -3609,6 +3668,8 @@ int main(int argc, char **argv) {
 #else
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--sftp-loopback"))
         return sftp_loopback(argv[2], argv[3], argc == 5 && !strcmp(argv[4], "--pilot"));
+    if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--ssh-loopback"))
+        return ssh_loopback(argv[2], argv[3], argv[4], argv[5], argc == 7 && !strcmp(argv[6], "--pilot"));
     if (GetEnvironmentVariableW(L"CDX_TEST_ARGV_ONLY", NULL, 0)) {
 #endif
         int i;

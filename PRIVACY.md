@@ -35,8 +35,12 @@ SSH host keys before connecting.
   Files you save, downloads, screenshots and requested output logs remain
   on disk until removed. A remote upload can leave a partial file after an
   interruption. Manage remote copies on the destination system.
-- SSH and SFTP can read a Windows credential or a local private key selected
-  by the caller. After successful VNC authentication, Windows Credential
+- Native SSH and SFTP can read a Windows credential or a local private key selected
+  by the caller. The optional system OpenSSH client reads its own configuration,
+  known hosts and identities, and may use the local agent or configured helpers.
+  Only select trusted SSH profiles. Client diagnostics can include account names
+  and file paths.
+- After successful VNC authentication, Windows Credential
   Manager can retain a supplied password for the current user even if the
   screenshot fails. You can remove the entry in Credential Manager.
 - Disconnect the phone, revoke permissions on the device or remove the

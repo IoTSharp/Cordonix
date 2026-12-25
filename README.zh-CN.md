@@ -1,5 +1,8 @@
 # Cordonix
 
+**Cordonix 0.10.0** 支持在 Windows 和 Linux 上通过 [`backend=openssh`](docs/native-ssh.md)
+复用现有主机别名、Ed25519 身份和 SSH Agent。默认仍使用 Windows 原生客户端。
+
 **Cordonix 0.9.1 的 Windows SFTP** 支持[上传、下载和校对文件或目录](docs/native-sftp.md)。用 `local_path` 指定本地绝对路径，用 `path` 指定远端路径，传目录时加 `recursive=true`。上传和下载都需要 `allow_write=true`，只创建新目标，传完自动逐字节校验。两边已有文件时，用 `compare` 只读校对。
 
 **0.8.0** 新增[异构只读批次](docs/combined-reads.md)、[ZIP 和程序集元数据](docs/file-metadata.md)、[Git 输出断言与自动分配输出预算](docs/execution-assertions.md)及[混合换行原样编辑](docs/single-document-edit-batches.md)。使用前先核对当前连接的工具和参数。
@@ -95,7 +98,7 @@ Git、ripgrep、编译器和 Codex 的 `apply_patch` 仍是配套工具。Cordon
 | Windows 进程核心 | 本地 35 项检查通过，包含子进程环境隔离 | 更广泛应用和长时间负载仍需验证 |
 | 编码与内存文档核心 | 36 项核心检查与 25 项编码/接线边界检查通过 | 外部工具读取磁盘，看不到未提交的内存修改 |
 | CLI 与 MCP | 0.9.1 提供 41 个工具，`local-code` 提供 33 个，`codex` 提供 32 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
-| 原生 SSH 客户端 | Windows 实际回环 SSH 协议 27/27；ASan 客户端再次通过；libssh2 静态链接 CNG | 实际部署跳板验收 NOT_RUN；Linux SSH NOT_SUPPORTED；当前后端不支持 Ed25519 |
+| 原生 SSH 客户端 | Windows 实际回环 SSH 协议 27/27；ASan 客户端再次通过；libssh2 静态链接 CNG | 实际部署跳板验收 NOT_RUN；Linux 原生后端 NOT_SUPPORTED；当前后端不支持 Ed25519 |
 | 新文本文件 | 两平台各 20 项原生检查，以及 8 项共享 MCP 检查 | 已有路径不覆盖，父目录必须存在 |
 | Linux | 既有 CI 证据包含 276 项完整检查（含 Git/rg 适配器）；10 月 31 日 WSL 重跑通过 102 项 MCP、17/17 项 Git 适配器，因本机没有原生 rg 将 rg 标记为 `NOT_RUN` | Linux Codex 模型调用仍需认证。ACL/xattr 不支持，多发行版和更长时段仍单独验收 |
 | Windows/Linux 便携包 | v0.3.1 ZIP/tar.gz、校验和、干净构建 revision、官方 SPDX 验证及独立验签的 OIDC provenance | Windows Authenticode 与更广目标环境另行验收；已发布标签和附件保持不可变 |
@@ -143,7 +146,7 @@ workspace_open -> workspace_read / workspace_search
 |---|---|
 | `tool_info` | 查询版本、平台及文档计数。开发版 MCP 同时返回 `tool_profile` 和 `advertised_tools`，供调用方与实际可见工具核对 |
 | `current_time` | 通过原生实时钟返回带固定 UTC 偏移的 ISO 8601 当前时间，默认 `+08:00`，不启动 PowerShell 或其他 Shell |
-| `ssh` | 内置纯 C SSH 客户端：按 IP 直连、SSH 通道跳板、可配置的交互式跳板；当前为 Windows CNG 后端 |
+| `ssh` | Windows 原生后端支持 IP 直连、SSH 跳板和交互式堡垒机。Windows 和 Linux 可选系统 OpenSSH 进行非交互执行。 |
 | `http` | WinHTTP 原生 HTTP/HTTPS 请求，支持头、正文、代理、有界输出和取消 |
 | `sftp` | Windows 上可直连或经跳板[上传、下载和校对文件或目录](docs/native-sftp.md)，保留 `stat`、有界 `read` 和独占创建的 `write` |
 | `network` | TCP/Telnet 有界收发，以及 MQTT 3.1.1 连接、QoS0 发布 |
@@ -196,7 +199,9 @@ CLI/MCP 的 `query_processes` 保留 v0.0.5 已发布约定。可选 `name` 按�
 
 内置网络连接默认 `proxy="auto"`：先直连，网络连接失败后限时探测本机 7890/1080，并完成 HTTP CONNECT/SOCKS5 握手再选路。`proxy="direct"` 禁用回退，显式代理指定单条线路。目标认证、TLS、主机密钥、HTTP 状态错误及已发送后的不确定结果不触发重放。详见[本机代理选路](docs/local-proxy.md)。串口设备访问仍为本地操作。
 
-开发版 `ssh` 将 libssh2 静态编入 C11 客户端，使用 Windows CNG 加密。支持按指定 IP 直连、经 `direct-tcpip` 通道建立第二层 SSH，以及配置终端提示与选择模板后连接交互式跳板资产。认证读取 Windows 凭据管理器别名或支持的私钥，不运行技能脚本或外部 SSH 客户端。主机密钥校验、超时后的远端 UNKNOWN、示例与平台边界见[原生 SSH 说明](docs/native-ssh.md)。这项开发能力与文首已发布版本分开验收。
+使用前先检查当前连接公布的 `ssh` 参数。默认 `native` 后端使用静态 libssh2 与 Windows CNG。
+需要复用已验证的系统身份时，显式选择 `backend=openssh` 和 `action=execute`。
+省略用户和端口即可继承 OpenSSH 配置。详见 [SSH 使用与回执说明](docs/native-ssh.md)。
 
 `execute_program` 管理一次有界调用。主进程退出后，即使退出码为 0，仍会回收本次所属的剩余进程。需要持续运行的浏览器、守护进程和服务应由现有的生命周期管理入口启动。`completed` 表示命令退出状态符合预期，并不保证它启动的浏览器继续存在。结果同时提供 `active_processes_before_cleanup`、`active_processes_after_cleanup` 和 `cleanup_complete`。
 

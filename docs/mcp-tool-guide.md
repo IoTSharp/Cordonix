@@ -298,7 +298,7 @@ build does not change an existing connection.
 | Convert encoding | `workspace_convert_encoding`: `document_id`, current `expected_sha256`, `encoding` | Lossless memory conversion; preview by default. Commit separately. |
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
 | Release a memory document | `workspace_close`: `document_id` | Dirty memory requires a successful commit or explicit `discard:true`. |
-| Probe or execute SSH | `ssh`: `target`; execute also needs `script` and verified authentication | Windows only. Direct/jump/interactive routes have different trust and prompt requirements. |
+| Probe or execute SSH | `ssh` takes `target`. Execution requires `action=execute` and `script`. | Windows native for pins, jump and PTY. System OpenSSH on Windows/Linux for aliases, Ed25519 and agents. |
 | Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with a pinned and authenticated `target`, remote `path`, absolute `local_path` and `action` | Windows only. Use `recursive:true` for directories. `upload` and `download` require `allow_write:true` and a new destination. `compare` is read-only. |
 | Inspect a remote file or send inline bytes | `sftp` with a pinned and authenticated `target` and remote `path` | Windows only. The default is `stat`. `read` returns hex. `write` takes `data_hex`, `allow_write:true` and an absent path. |
 | Make an HTTP request | `http`: `url` | Windows only. No automatic redirects/cookies/auth; transport success and HTTP status differ. |
@@ -350,7 +350,12 @@ The document workflow is `workspace_open` → read/search/status → edit/conver
 `dry_run:false` on edit/convert does not save a file. Commit before a compiler
 or Git reads disk. Close without `discard:true` after a successful commit.
 
-For SSH execute, use exactly one credential alias or unencrypted key file per
+Check the [SSH backend](native-ssh.md) in the connected schema. For existing
+OpenSSH identities select `backend=openssh`, `action=execute` and a trusted host
+alias or address. Omit the port and user to inherit configuration. An uncertain
+remote outcome, including client exit 255, requires independent readback.
+
+For native SSH execute, use exactly one credential alias or unencrypted key file per
 authenticated endpoint, and an independently verified host-key pin. A probe
 does not authenticate the target or establish trust by itself. Interactive
 routes require the bastion's pin plus caller-supplied ready/shell prompts and

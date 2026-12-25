@@ -1,5 +1,12 @@
 # Cordonix Roadmap
 
+## SSH backend compatibility (0.10.0)
+
+The existing `ssh` operation now offers an explicit system OpenSSH backend
+for noninteractive scripts. Verify it with the [loopback driver](docs/native-ssh.md)
+and a fresh MCP session. Persistent port forwarding, native Ed25519 support,
+and OpenSSH file transfers remain separate work.
+
 ## WinGet distribution
 
 The [0.9.1 submission](https://github.com/microsoft/winget-pkgs/pull/513132)

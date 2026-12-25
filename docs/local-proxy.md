@@ -53,7 +53,8 @@ Linux currently returns `not_supported` for this helper.
 
 ## Client integration
 
-SSH/SFTP use this transport for the first outbound hop: target for direct
+The optional system OpenSSH backend uses its own configuration and skips
+this transport. Native SSH/SFTP use this transport for the first outbound hop, target for direct
 connections, bastion for jump/menu connections. It never bypasses a selected
 bastion, retries failed target authentication/host keys, or replays a file write.
 TCP/Telnet/MQTT choose a socket before protocol dispatch and never select a

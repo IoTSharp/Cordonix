@@ -81,6 +81,11 @@ static void comparison_fields(cdx_json_output *output, const cdx_ssh_result *res
     else cdx_json_raw(output, "null");
 }
 
+static void key_type(cdx_json_output *output, const char *type) {
+    if (type) cdx_json_quote(output, type, strlen(type));
+    else cdx_json_raw(output, "null");
+}
+
 static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output, int sftp) {
     cdx_ssh_request request;
     cdx_ssh_result result;
@@ -89,10 +94,13 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_output streams;
     const char *encoding;
     cdx_encoding decoder = CDX_ENCODING_UTF8;
-    int valid = 1, decoded = 1, object, node;
+    int valid = 1, decoded = 1, object, node, openssh;
     memset(&request, 0, sizeof(request)); memset(&result, 0, sizeof(result));
     memset(&transfer, 0, sizeof(transfer));
     request.action = sftp ? "sftp" : text_field(json, arguments, "action", "probe", &valid);
+    request.backend = text_field(json, arguments, "backend", "native", &valid);
+    openssh = !strcmp(request.backend, "openssh");
+    request.known_hosts_path = text_field(json, arguments, "known_hosts_path", NULL, &valid);
     request.route = text_field(json, arguments, "route", "direct", &valid);
     request.script = text_field(json, arguments, "script", "", &valid);
     request.timeout_ms = number_field(json, arguments, "timeout_ms", 30000u, 300000u, &valid);
@@ -101,6 +109,15 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     request.proxy = text_field(json, arguments, "proxy", "auto", &valid);
     endpoint(json, arguments, "target", &request.target, 1, &valid);
     endpoint(json, arguments, "bastion", &request.bastion, strcmp(request.route, "direct") != 0, &valid);
+    if (openssh) {
+        object = cdx_json_get(json, arguments, "target");
+        /* Leave omitted fields to OpenSSH, including a Host alias's nonstandard port. */
+        if (cdx_json_get(json, object, "port") < 0) request.target.port = 0;
+        if (cdx_json_get(json, arguments, "bastion") >= 0 || cdx_json_get(json, arguments, "interaction") >= 0 ||
+            cdx_json_get(json, object, "credential") >= 0 || cdx_json_get(json, object, "host_key_sha256") >= 0 ||
+            (cdx_json_get(json, object, "user") >= 0 && !*request.target.user) ||
+            (cdx_json_get(json, object, "private_key_path") >= 0 && !*request.target.private_key_path)) valid = 0;
+    }
     request.require_root = boolean_field(json, arguments, "require_root", &valid);
     object = cdx_json_get(json, arguments, "interaction");
     if (object >= 0 && json->nodes[object].type != CDX_JSON_OBJECT) valid = 0;
@@ -166,6 +183,7 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
         result.message = transfer.local_path ?
             "Use path and local_path without data_hex, offset or read_bytes. Upload and download require allow_write=true." :
             sftp ? "Invalid SFTP fields. Only upload, download and compare accept local_path and recursive." :
+            openssh ? "Use an OpenSSH host, optional user, port and identity file. Omit native pins, credentials, passwords and bastion fields." :
             "Use typed SSH fields and credential aliases; plaintext passwords are not accepted";
         result.cleanup_complete = 1;
     }
@@ -177,16 +195,29 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_raw(output, ",\"stage\":"); cdx_json_quote(output, result.stage, strlen(result.stage));
     cdx_json_raw(output, ",\"message\":"); cdx_json_quote(output, result.message, strlen(result.message));
     cdx_json_raw(output, ",\"route\":"); cdx_json_quote(output, request.route, strlen(request.route));
+    cdx_json_raw(output, ",\"backend\":"); cdx_json_quote(output, request.backend, strlen(request.backend));
+    cdx_json_raw(output, ",\"host_key_type\":"); key_type(output, result.host_key_type);
+    cdx_json_raw(output, ",\"bastion_host_key_type\":"); key_type(output, result.bastion_host_key_type);
+    cdx_json_raw(output, ",\"target_authenticated\":");
+    cdx_json_raw(output, result.dispatch_uncertain ? "null" : result.target_authenticated ? "true" : "false");
+    cdx_json_raw(output, ",\"bastion_authenticated\":"); cdx_json_raw(output, result.bastion_authenticated ? "true" : "false");
+    if (openssh) {
+        cdx_json_raw(output, ",\"client_exit_code\":");
+        if (result.client_exit_known) cdx_json_uint(output, result.client_exit_code);
+        else cdx_json_raw(output, "null");
+    }
     cdx_json_raw(output, ",\"host_key_sha256\":"); cdx_json_quote(output, result.host_key_sha256, strlen(result.host_key_sha256));
     cdx_json_raw(output, ",\"bastion_host_key_sha256\":"); cdx_json_quote(output, result.bastion_host_key_sha256, strlen(result.bastion_host_key_sha256));
     cdx_json_raw(output, ",\"target_ssh_verified\":");
-    cdx_json_raw(output, result.target_host_key_verified ? "true" : "false");
+    cdx_json_raw(output, result.dispatch_uncertain ? "null" : result.target_host_key_verified ? "true" : "false");
     cdx_json_raw(output, ",\"bastion_ssh_verified\":"); cdx_json_raw(output, result.bastion_host_key_verified ? "true" : "false");
     cdx_json_raw(output, ",\"exit_code\":");
     if (result.exit_code_known) cdx_json_uint(output, (unsigned int)result.exit_code); else cdx_json_raw(output, "null");
-    cdx_json_raw(output, ",\"remote_command_started\":"); cdx_json_raw(output, result.remote_command_started ? "true" : "false");
+    cdx_json_raw(output, ",\"remote_command_started\":");
+    cdx_json_raw(output, result.dispatch_uncertain ? "null" : result.remote_command_started ? "true" : "false");
     cdx_json_raw(output, ",\"remote_outcome\":");
-    cdx_json_raw(output, result.exit_code_known || result.remote_result_known ? "\"known\"" : result.remote_command_started ? "\"unknown\"" : "\"not_run\"");
+    cdx_json_raw(output, result.exit_code_known || result.remote_result_known ? "\"known\"" :
+        result.remote_command_started || result.dispatch_uncertain ? "\"unknown\"" : "\"not_run\"");
     cdx_json_raw(output, ",\"combined_output\":"); cdx_json_raw(output, !strcmp(request.route, "interactive") ? "true" : "false");
     cdx_json_raw(output, ",\"elapsed_ms\":"); cdx_json_uint(output, result.elapsed_ms);
     cdx_json_raw(output, ",\"cleanup_complete\":"); cdx_json_raw(output, result.cleanup_complete ? "true" : "false");

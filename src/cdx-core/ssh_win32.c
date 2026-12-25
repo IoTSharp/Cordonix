@@ -2,6 +2,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include "ssh_win32_internal.h"
+#include "ssh_client.h"
 #include <wincred.h>
 #include <bcrypt.h>
 #include <errno.h>
@@ -24,7 +25,7 @@ static int run_interaction(ssh_context *context);
 static int run_sftp(ssh_context *context);
 static void cleanup(ssh_context *context);
 
-void cdx_ssh_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
+void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
     ssh_context context;
     WSADATA winsock;
     uint64_t started = GetTickCount64();
@@ -99,7 +100,7 @@ static int safe_user(const char *value) {
     return 1;
 }
 
-static int literal_ip(const char *host) {
+int cdx_ssh_literal_ip(const char *host) {
     struct in6_addr address;
     return InetPtonA(AF_INET, host, &address) == 1 || InetPtonA(AF_INET6, host, &address) == 1;
 }
@@ -108,7 +109,7 @@ static int valid_endpoint(const cdx_ssh_endpoint *endpoint) {
     size_t i, length;
     if (!endpoint->host || !endpoint->user || !endpoint->credential || !endpoint->private_key_path || !endpoint->host_key_sha256) return 0;
     length = strlen(endpoint->host_key_sha256);
-    if (!literal_ip(endpoint->host) || !endpoint->port || endpoint->port > 65535u ||
+    if (!cdx_ssh_literal_ip(endpoint->host) || !endpoint->port || endpoint->port > 65535u ||
         (*endpoint->user && !safe_user(endpoint->user)) || strlen(endpoint->credential) > 256u ||
         (*endpoint->credential && *endpoint->private_key_path)) return 0;
     if (length && length != 64u) return 0;
@@ -203,6 +204,21 @@ static LIBSSH2_RECV_FUNC(tunnel_receive) {
     return rc == LIBSSH2_ERROR_EAGAIN ? -EAGAIN : rc < 0 ? -EIO : rc;
 }
 
+static const char *host_key_type(LIBSSH2_SESSION *session) {
+    int type = LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
+    size_t length = 0;
+    if (!libssh2_session_hostkey(session, &length, &type)) return NULL;
+    switch (type) {
+    case LIBSSH2_HOSTKEY_TYPE_RSA: return "ssh-rsa";
+    case LIBSSH2_HOSTKEY_TYPE_DSS: return "ssh-dss";
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_256: return "ecdsa-sha2-nistp256";
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_384: return "ecdsa-sha2-nistp384";
+    case LIBSSH2_HOSTKEY_TYPE_ECDSA_521: return "ecdsa-sha2-nistp521";
+    case LIBSSH2_HOSTKEY_TYPE_ED25519: return "ssh-ed25519";
+    default: return NULL;
+    }
+}
+
 static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_ssh_endpoint *endpoint, char fingerprint[65], int tunneled) {
     const unsigned char *hash;
     int rc;
@@ -226,6 +242,8 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
     if (!hash) return 0;
     for (size_t i = 0; i < 32u; ++i) { fingerprint[2u*i] = digits[hash[i] >> 4]; fingerprint[2u*i + 1u] = digits[hash[i] & 15u]; }
     fingerprint[64] = 0;
+    if (session == &context->target) context->result->host_key_type = host_key_type(*session);
+    else context->result->bastion_host_key_type = host_key_type(*session);
     if (!*endpoint->host_key_sha256 && probe) return 1;
     if (!*endpoint->host_key_sha256 || _stricmp(endpoint->host_key_sha256, fingerprint)) {
         context->result->status = *endpoint->host_key_sha256 ? "host_key_mismatch" : "host_key_required";
@@ -241,6 +259,36 @@ static wchar_t *wide(const char *text) {
     wchar_t *value = count ? (wchar_t *)calloc((size_t)count, sizeof(*value)) : NULL;
     if (value) (void)MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, value, count);
     return value;
+}
+
+int cdx_openssh_file(const char *path) {
+    if (!((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
+        path[1] != ':' || (path[2] != '\\' && path[2] != '/')) return 0;
+    wchar_t *name = wide(path);
+    DWORD attributes = name ? GetFileAttributesW(name) : INVALID_FILE_ATTRIBUTES;
+    free(name);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE));
+}
+
+void cdx_openssh_run(const char *const *args, size_t count, cdx_exec_request *process, cdx_exec_result *result) {
+    wchar_t directory[MAX_PATH], program[MAX_PATH], *argv[CDX_MAX_ARGS];
+    UINT length = GetSystemDirectoryW(directory, MAX_PATH);
+    size_t converted = 0;
+    if (!length || length >= MAX_PATH || count > CDX_MAX_ARGS ||
+        swprintf_s(program, MAX_PATH, L"%ls\\OpenSSH\\ssh.exe", directory) < 0) return;
+    for (; converted < count; ++converted) {
+        argv[converted] = wide(args[converted]);
+        if (!argv[converted]) break;
+    }
+    if (converted == count) {
+        process->program = program;
+        process->cwd = directory;
+        process->args = (const wchar_t *const *)argv;
+        process->arg_count = count;
+        if (cdx_can_execute(process)) (void)cdx_execute(process, result);
+        else result->status = CDX_SPAWN_ERROR;
+    }
+    for (size_t i = 0; i < converted; ++i) free(argv[i]);
 }
 
 static char *utf8(const wchar_t *text, int count) {
@@ -316,6 +364,8 @@ static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cd
         }
         return 0;
     }
+    if (session == context->bastion) context->result->bastion_authenticated = 1;
+    else context->result->target_authenticated = 1;
     return 1;
 }
 

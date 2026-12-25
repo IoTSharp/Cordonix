@@ -1,4 +1,20 @@
-# Cordonix 0.9.1
+# Cordonix 0.10.0
+
+Select [system OpenSSH](native-ssh.md) with `backend=openssh` and
+`action=execute` to reuse a trusted host alias, Ed25519 identity or SSH
+agent on Windows or Linux. The system client must already be installed.
+Omit the user or port to inherit the corresponding OpenSSH settings.
+The client requires strict host verification and runs without prompts.
+Check the connected `ssh` schema after updating and reconnect older sessions.
+
+The default Windows backend still supports native probes, pinned SSH
+connections, jump and interactive routes. It now reports host key types and
+authentication separately, and waits for socket readiness during long output.
+When OpenSSH returns 255, inspect the client diagnostics and independently
+check the remote state before retrying. Neither backend creates persistent
+port forwards. SFTP remains on the Windows native backend.
+
+## Cordonix 0.9.1
 
 The Windows [SFTP tool](native-sftp.md) now accepts an absolute `local_path`
 and a remote `path`. Use `upload` or `download` with `allow_write=true` and a

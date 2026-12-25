@@ -12,6 +12,7 @@ import re
 import select
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,6 +24,7 @@ DEADLINE = time.monotonic() + 150
 STOP = threading.Event()
 PASSWORD = "fixture-密码-$()-" + uuid.uuid4().hex
 KEY = paramiko.RSAKey.generate(2048)
+CLIENT_KEY = None
 FINGERPRINT = hashlib.sha256(KEY.asbytes()).hexdigest()
 THREADS = []
 TRANSPORTS = []
@@ -118,7 +120,7 @@ class Server(paramiko.ServerInterface):
 
     def check_auth_publickey(self, username, key):
         EVENTS.append(("key_auth", username))
-        return paramiko.AUTH_SUCCESSFUL if username == "fixture" and key == KEY else paramiko.AUTH_FAILED
+        return paramiko.AUTH_SUCCESSFUL if username == "fixture" and key in (KEY, CLIENT_KEY) else paramiko.AUTH_FAILED
 
     def get_allowed_auths(self, username):
         return "password,publickey"
@@ -316,9 +318,43 @@ class Client:
         assert self.process.returncode == 0
 
 
+def openssh_fixture(driver, binary, cwd, port, pilot):
+    """Supply the native driver with a temporary Ed25519 identity and isolated trust files."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    global CLIENT_KEY
+    identity = Path(cwd, "client key")
+    # The build directory can inherit OWNER RIGHTS, which Windows OpenSSH rejects.
+    identity.touch(exist_ok=False)
+    acl = Path(os.environ["SystemRoot"], "System32", "icacls.exe")
+    owner = os.environ["USERDOMAIN"] + "\\" + os.getlogin()
+    subprocess.run([str(acl), str(identity), "/inheritance:r", "/grant:r", owner + ":F"],
+                   creationflags=subprocess.CREATE_NO_WINDOW, check=True, timeout=5, stdout=subprocess.DEVNULL)
+    key = Ed25519PrivateKey.generate()
+    identity.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+                                           serialization.NoEncryption()))
+    CLIENT_KEY = paramiko.Ed25519Key.from_private_key_file(str(identity))
+    hosts, empty = Path(cwd, "known hosts"), Path(cwd, "empty hosts")
+    hosts.write_bytes(f"[127.0.0.1]:{port} {KEY.get_name()} {KEY.get_base64()}\n".encode("ascii"))
+    empty.touch()
+    target = {"host": "127.0.0.1", "port": port, "user": "fixture", "private_key_path": str(identity)}
+    args = [str(driver.resolve()), "--ssh-loopback", str(binary.resolve()), json.dumps(target),
+            json.dumps(str(hosts)), json.dumps(str(empty))]
+    if pilot:
+        args.append("--pilot")
+    budget()
+    process = subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW,
+                               stdout=sys.stdout, stderr=sys.stderr)
+    PROCESSES.append(process)
+    print(f"SSH driver pid={process.pid} parent={os.getpid()} started={time.time()} args={args}", flush=True)
+    if process.wait(timeout=min(45, DEADLINE - time.monotonic())):
+        raise RuntimeError("native OpenSSH loopback driver failed")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--openssh-driver", type=Path)
     parser.add_argument("--pilot", action="store_true")
     options = parser.parse_args()
     results = []
@@ -333,7 +369,8 @@ def main():
         print(("PASS " if condition else "FAIL ") + name, flush=True)
         if not condition:
             raise AssertionError(name + ": " + repr(value))
-    with tempfile.TemporaryDirectory(prefix="cordonix-ssh-fixture-") as cwd:
+    with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "build",
+                                     prefix="cordonix-ssh-fixture-") as cwd:
         try:
             store(aliases[0], "fixture", PASSWORD)
             store(aliases[1], "fixture", "wrong-secret")
@@ -416,6 +453,8 @@ def main():
                     check("validation rejects " + name, result["status"] == "validation_error" and result["remote_outcome"] == "not_run", result)
             client.close()
             check("MCP session shuts down cleanly", client.process.returncode == 0)
+            if options.openssh_driver:
+                openssh_fixture(options.openssh_driver, options.binary, cwd, port, options.pilot)
         finally:
             STOP.set()
             listener.close()

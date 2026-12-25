@@ -54,6 +54,8 @@ typedef struct cdx_ssh_request {
     cdx_cancel_handle cancellation;
     const cdx_sftp_options *sftp;
     const char *proxy;
+    const char *backend; /* NULL selects the native backend. */
+    const char *known_hosts_path;
 } cdx_ssh_request;
 
 typedef struct cdx_ssh_result {
@@ -62,6 +64,13 @@ typedef struct cdx_ssh_result {
     const char *message;
     char host_key_sha256[65];
     char bastion_host_key_sha256[65];
+    const char *host_key_type;
+    const char *bastion_host_key_type;
+    int target_authenticated;
+    int bastion_authenticated;
+    int dispatch_uncertain;
+    int client_exit_known;
+    uint32_t client_exit_code;
     unsigned char *stdout_data;
     size_t stdout_size;
     unsigned char *stderr_data;

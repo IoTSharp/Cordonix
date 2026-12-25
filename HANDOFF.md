@@ -1,5 +1,14 @@
 # Handoff
 
+## SSH client choice (0.10.0)
+
+Check `tools/list` on a fresh full-profile connection. For an existing OpenSSH
+identity use `backend=openssh`, `action=execute` and a trusted alias. Keep native
+probes, pinned endpoints and SFTP on the default backend. No authentication
+failure triggers a second client. See the [SSH guide](docs/native-ssh.md) for
+the Windows Ed25519 loopback gate and how to interpret an ambiguous exit.
+Source, installed build and field acceptance require separate verification.
+
 ## WinGet review for 0.9.1
 
 Use [the WinGet guide](docs/winget.md) to regenerate the three manifests for

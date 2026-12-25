@@ -1,6 +1,69 @@
-# Native SSH client
+# SSH clients
 
-The `ssh` MCP tool and CLI operation use C11 and statically linked libssh2
+The `ssh` tool has two backends. Check the connected `tools/list` for
+`backend` before using the optional system client. An older server can
+ignore an unknown field. Never retry a dispatched command on another backend.
+
+| Need | Backend | Authentication and server trust |
+| --- | --- | --- |
+| Existing host alias, agent or Ed25519 identity | `openssh` on Windows or Linux | Trusted local OpenSSH configuration, strict known hosts, no prompts |
+| Observe a host key, pin an IP, use a Windows credential, jump or PTY | `native` (default) on Windows | Independent pins and native credential sources as described below |
+
+## Execute through system OpenSSH
+
+To check an already configured alias, use these MCP arguments. Replace the
+example alias with a trusted entry. A successful `hostname` readback lets
+you compare the returned name with the expected asset.
+
+```json
+{
+  "backend": "openssh",
+  "action": "execute",
+  "target": { "host": "example-gpu" },
+  "script": "hostname\nid -u\n",
+  "timeout_ms": 15000
+}
+```
+
+This backend launches the system OpenSSH executable directly through the
+bounded process core. Windows uses the system directory's `OpenSSH\ssh.exe`.
+Linux uses `/usr/bin/ssh`. Supply `target.host` as a plain alias, DNS name
+or IP. Omitted `target.user` and `target.port` inherit client settings.
+An optional existing absolute `target.private_key_path` adds an identity
+with `-i` and `IdentitiesOnly=yes`. Other configured IdentityFile entries can
+still apply. Omit it to retain normal agent and key selection.
+
+Pre-register the host key through a trusted channel. The client forces
+`StrictHostKeyChecking=yes`, `UpdateHostKeys=no` and `BatchMode=yes`.
+To select a dedicated trust file, supply an absolute existing
+`known_hosts_path` at the top level. In this mode global host files and
+KnownHostsCommand are disabled. Supply literal paths without substitutions.
+The typed native fields `credential`, `host_key_sha256`, `bastion` and
+`interaction` are rejected. There is no password input or probe action.
+
+Use only trusted OpenSSH configuration. Its rules, including matching,
+identity providers and configured proxy helpers, run under the local user.
+Only `route=direct` is accepted. The default `proxy=auto` leaves route
+selection to OpenSSH, while `proxy=direct` sets `ProxyCommand=none`.
+Neither uses Cordonix HTTP/SOCKS discovery. The native `proxy` result stays
+`not_run`. Cordonix disables PTY, connection sharing, forwarding, background
+mode and LocalCommand for this call. No persistent listener is created.
+The only remote command is `bash -s`. Send LF script bytes on stdin.
+`require_root` prepends a UID guard. The process deadline, cancellation,
+combined output limit and strict stream decoding apply to the entire call.
+Client diagnostics share stderr with remote errors.
+
+OpenSSH exit codes 0–254 report the command's exit status. A nonzero remote
+exit can still confirm successful authentication. Exit 255 is ambiguous,
+even when it follows output. In that case `client_exit_code` is 255,
+`status` is `openssh_error`, `remote_outcome` is `unknown` and
+`exit_code` is null. After interruption, unconfirmed dispatch and trust
+flags are null. Never infer rollback from client cleanup. OpenSSH verifies
+the server itself and does not expose the negotiated key in this result.
+
+## Native backend
+
+The default `ssh` MCP tool and CLI operation use C11 and statically linked libssh2
 1.11.1 with Windows CNG. They open sockets and SSH channels in the Cordonix
 process. They do not start OpenSSH, PowerShell, .NET, a skill script or a
 vendor client. The upstream BSD-3-Clause license is included in packages.
@@ -29,7 +92,11 @@ does not change the selected bastion or bypass its audited asset selection.
 `action=probe` observes a SHA-256 host-key digest as 64 hexadecimal characters.
 Verify that digest through an independent trusted source before using it as
 `host_key_sha256` with `action=execute`. A probe is an observation, not trust
-establishment. A jump probe needs the bastion's pinned key and authentication
+establishment. Compare the corresponding `host_key_type` and digest for the
+same endpoint. A server can offer several different host keys. For a jump
+the outer key type is `bastion_host_key_type`. The `target_authenticated`
+and `bastion_authenticated` flags report completed SSH user authentication
+separately from server identity. A jump probe needs the bastion's pinned key and authentication
 to reach the target. An interactive probe observes only the bastion key.
 
 ## Supply authentication
@@ -116,7 +183,14 @@ is not part of the runtime or a new automatically installed CI dependency:
 ```text
 python tests/protocol/test_ssh.py build/bin/cdx.exe --pilot
 python tests/protocol/test_ssh.py build/bin/cdx.exe
+python -B tests/protocol/test_ssh.py build/bin/cdx.exe --openssh-driver build/protocol/cdx-stdio-tests.exe --pilot
+python -B tests/protocol/test_ssh.py build/bin/cdx.exe --openssh-driver build/protocol/cdx-stdio-tests.exe
 ```
+
+The optional Windows C11 driver uses the existing Paramiko fixture, an
+ephemeral Ed25519 identity, and separate trust files under `build/`.
+It checks host refusal, literal stdin, stdout/stderr, exit 255, long output,
+limits, cancellation and timeout with the system OpenSSH client.
 
 It exercises real SSH handshakes, key/password authentication, nested SSH,
 generic PTY selection/elevation, script bytes, output/encoding, host-key
