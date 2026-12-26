@@ -43,7 +43,18 @@ attempt observations and prevent replay after a possibly dispatched mutation.
 The proxy helper itself sends only CONNECT/SOCKS negotiation, never business
 payloads, and never retries a dispatched application operation.
 
-The direct attempt gets a bounded portion of the original budget, up to one
+For native SSH/SFTP, the first hop determines the automatic budget.
+Loopback (including IPv4-mapped IPv6) stays direct. Private and link-local
+addresses get up to two thirds of the remaining time for direct TCP, capped
+at 5 s. Other addresses get one quarter, capped at 1 s. After a TCP failure
+local proxy discovery and negotiation share at most half the remaining time,
+capped at 1.5 s for private addresses and 8 s otherwise. The rest is available
+for SSH handshake, authentication and data. Explicit `direct` uses the entire
+remaining deadline. Explicit proxy URIs skip direct TCP. Inspect
+`proxy.private_first_hop`, `direct_budget_ms` and `fallback_budget_ms` as
+allocated limits. Zero means that phase did not receive an automatic budget.
+
+For other native socket clients the direct attempt gets a bounded portion of the original budget, up to one
 second. Local probes get at most 200 ms each; each tunnel negotiation gets a
 bounded remaining-budget portion, up to three seconds. Socket waits use 10 ms
 readiness intervals, a 60000-step cap and cancellation checks. `timed_out` and

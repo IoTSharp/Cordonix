@@ -1,13 +1,131 @@
 # SSH clients
 
-The `ssh` tool has two backends. Check the connected `tools/list` for
-`backend` before using the optional system client. An older server can
-ignore an unknown field. Never retry a dispatched command on another backend.
+The `ssh` and `sftp` tools select one backend before opening a connection.
+Check the live full-profile schema for `auto`, `profile` and the desired action.
+Version 0.10.0 only offers explicit OpenSSH script execution. Older builds may
+ignore unknown fields. Never replay an uncertain operation on a second client.
 
-| Need | Backend | Authentication and server trust |
+## Select a backend
+
+`backend=auto` is the default in this source tree. The first applicable row wins.
+
+| Input | Selected backend | Reason |
 | --- | --- | --- |
-| Existing host alias, agent or Ed25519 identity | `openssh` on Windows or Linux | Trusted local OpenSSH configuration, strict known hosts, no prompts |
-| Observe a host key, pin an IP, use a Windows credential, jump or PTY | `native` (default) on Windows | Independent pins and native credential sources as described below |
+| Explicit `native` or `openssh` | The requested client | `explicit` |
+| Host-key probe | Native Windows | `host_key_probe` |
+| Jump or interactive route | Native Windows | `native_route` |
+| Windows Generic credential or host-key pin | Native Windows | `credential_alias` or `pinned_host` |
+| Dedicated known_hosts file | OpenSSH | `known_hosts` |
+| Trusted alias or DNS name | OpenSSH | `host_alias` |
+| Direct IP with a key file and no native pin | OpenSSH | `openssh_identity` |
+| Other literal IP | Native Windows | `literal_ip` |
+
+A bare IP never implicitly enables an agent. For a direct IP using the
+system agent choose `backend=openssh` explicitly. A pinned identity always
+requires native support. A probe never becomes an OpenSSH login. Unsupported
+combinations and unavailable platforms fail without changing trust models.
+Check `backend_requested`, `backend` and `backend_reason`. Neither client
+retries with alternate trust settings or a different backend after failure.
+
+## Reuse server profiles across projects
+
+Use the same trusted UTF-8 JSON file across working directories. The default
+is `%USERPROFILE%\.cordonix\ssh-profiles.json` on Windows and
+`$HOME/.cordonix/ssh-profiles.json` on Linux. An explicit absolute
+`profiles_path` selects a different file. No project directory is searched.
+Keep the file private to its owner. Cordonix reads it on each call and
+does not create, update or enumerate it.
+
+```json
+{
+  "lab": {
+    "target": { "host": "trusted-lab-alias" },
+    "proxy": "direct"
+  },
+  "station": {
+    "target": {
+      "host": "192.0.2.10",
+      "credential": "lab-operator",
+      "host_key_sha256": "REPLACE_WITH_VERIFIED_64_HEX_DIGEST"
+    }
+  }
+}
+```
+
+For example, send `{"profile":"lab","action":"execute","script":"hostname\n"}`
+to `ssh`. To inspect a remote file send
+`{"profile":"lab","action":"stat","path":"/srv/report"}` to `sftp`.
+Profile names use 1–80 ASCII letters, digits, dots, underscores or hyphens.
+The file is limited to 256 KiB. A selected entry accepts only `target`,
+`bastion`, `route`, `backend`, `proxy`, `interaction` and `known_hosts_path`.
+Do not combine these fields with a profile in the request. Keep passwords,
+private key material, scripts, deadlines and write permissions out of the file.
+Each call supplies its own operation and consent. Trust all local paths and
+the referenced OpenSSH configuration before using a profile.
+
+## Forward a local port in one Windows MCP session
+
+Both backends provide local forwarding on Windows. A pinned native endpoint
+accepts a credential or key, directly or via a pinned jump. OpenSSH accepts
+a trusted alias, agent or key file with strict known_hosts. The SSH peer opens
+a TCP connection to `remote_host:remote_port` for each accepted client.
+This example targets the SSH server's loopback service through `station`.
+
+```json
+{
+  "action": "tunnel_create",
+  "profile": "station",
+  "remote_host": "127.0.0.1",
+  "remote_port": 8080,
+  "ttl_ms": 60000
+}
+```
+
+To use the OpenSSH profile shown above, replace `station` with `lab`. With
+an inline endpoint, the equivalent request looks like this.
+
+```json
+{
+  "action": "tunnel_create",
+  "backend": "openssh",
+  "target": { "host": "trusted-lab-alias" },
+  "remote_host": "127.0.0.1",
+  "remote_port": 8080,
+  "ttl_ms": 60000
+}
+```
+
+OpenSSH first checks effective configuration with `ssh -G`. Use a trusted,
+stable configuration without extra local, dynamic or remote forwarding rules.
+Cordonix runs the client in the foreground with `-N -L`, no connection sharing
+and `ExitOnForwardFailure=yes`. A Windows Job Object owns the client and its
+descendants. Creation checks that the child's PID owns the requested loopback
+listener. No test traffic is sent to the destination.
+
+Read `tunnel_id` and `local_port` from the result. The listener binds only
+`127.0.0.1`. Omit `local_port` to allocate one or request a port from 1 to
+65535. Local users with access to this loopback port can use the forward.
+Limit its lifetime and close it promptly.
+
+| Action | Other fields | Result |
+| --- | --- | --- |
+| `tunnel_list` | None | Session-owned endpoints and IDs |
+| `tunnel_get` | `tunnel_id` | State, endpoints, remaining time and counters |
+| `tunnel_check` | `tunnel_id` | `completed` while active, `inactive` after expiry or worker exit |
+| `tunnel_close` | `tunnel_id` | Stops the listener and current relay. Check `cleanup_complete` |
+
+The session permits four listeners. Native SSH multiplexes up to eight
+concurrent clients on one authenticated session. OpenSSH manages its own
+channel limits. Check `backend` and `active_connections` on get, list or
+check. Native counts open SSH channels. OpenSSH counts established loopback
+connections owned by the client PID. An unavailable socket snapshot gives a
+null count. Only native tracks cumulative `connections` and `failures`.
+OpenSSH returns null for both. Verify application traffic separately.
+
+`ttl_ms` defaults to 300000 and accepts 1000–1800000. `timeout_ms` bounds
+setup. Expired IDs can be reclaimed by a later create. Close, expiry and MCP
+shutdown stop the listener and all its streams. Separate CLI calls, Linux
+and interactive bastions cannot own these tunnels.
 
 ## Execute through system OpenSSH
 
@@ -39,7 +157,7 @@ To select a dedicated trust file, supply an absolute existing
 `known_hosts_path` at the top level. In this mode global host files and
 KnownHostsCommand are disabled. Supply literal paths without substitutions.
 The typed native fields `credential`, `host_key_sha256`, `bastion` and
-`interaction` are rejected. There is no password input or probe action.
+`interaction` are rejected. There is no password input or probe action. For file operations see [OpenSSH SFTP](native-sftp.md).
 
 Use only trusted OpenSSH configuration. Its rules, including matching,
 identity providers and configured proxy helpers, run under the local user.
@@ -63,7 +181,7 @@ the server itself and does not expose the negotiated key in this result.
 
 ## Native backend
 
-The default `ssh` MCP tool and CLI operation use C11 and statically linked libssh2
+The native `ssh` MCP and CLI operations use C11 and statically linked libssh2
 1.11.1 with Windows CNG. They open sockets and SSH channels in the Cordonix
 process. They do not start OpenSSH, PowerShell, .NET, a skill script or a
 vendor client. The upstream BSD-3-Clause license is included in packages.
@@ -79,9 +197,9 @@ The initial implementation is Windows only; Linux returns `not_supported`.
 
 Endpoints accept literal IPv4 or IPv6 addresses, ports 1–65535, a user and an
 authentication source. DNS lookup is outside this initial bounded interface.
-There is one bastion per call. All sessions and local sockets close before
-return; there is no persistent shell, local listener, key installation or
-password fallback after a failed authentication.
+There is one bastion per call. Ordinary probes, script execution and file
+transfers close their sessions before returning. Only an explicit
+`tunnel_create` retains a listener in the current MCP session.
 
 `proxy` defaults to `auto`. The first outbound TCP connection (target for
 direct SSH, bastion for jump/interactive SSH) uses [local proxy fallback](local-proxy.md)
@@ -145,6 +263,19 @@ bastion key and configure its target trust through that system's own controls.
 
 ## Interpret the result
 
+Inspect `stage` to distinguish bastion and target failures. `error_kind`
+can identify banner exchange, key exchange, unsupported algorithms, identity
+loading, expired passwords and authentication rejection. Native handshake
+and authentication failures include the numeric `libssh2_error` where
+available. `handshake_ms` and `handshake_calls` cover the most recent native
+handshake in the request. Calls count nonblocking steps within one handshake.
+`kex_method` and `host_key_method` report negotiated methods when available.
+Code -8 means the key exchange failed after method selection. It does not
+identify a credential failure. Direct sockets wait for readiness after each
+nonblocking step. OpenSSH diagnostic categories come from recognizable English
+stderr and may be null. They remain hints because remote stderr can contain
+the same text. A hint cannot resolve an ambiguous exit or authorize replay.
+
 `status` distinguishes connection, credential, authentication and host-key
 failures from `timed_out`, `cancelled`, `output_limit` and `encoding_error`.
 `transport_status` retains the SSH/process result independently of decoding.
@@ -190,7 +321,11 @@ python -B tests/protocol/test_ssh.py build/bin/cdx.exe --openssh-driver build/pr
 The optional Windows C11 driver uses the existing Paramiko fixture, an
 ephemeral Ed25519 identity, and separate trust files under `build/`.
 It checks host refusal, literal stdin, stdout/stderr, exit 255, long output,
-limits, cancellation and timeout with the system OpenSSH client.
+limits, cancellation and timeout with the system OpenSSH client. Both
+tunnel backends exchange binary payloads over two live connections and
+close with a client still attached. Set `CDX_SSH_PROBE_SAMPLES=1` on the
+full driver invocation to collect 64 independent native key probes against
+the temporary local server with a 20-second sampling deadline.
 
 It exercises real SSH handshakes, key/password authentication, nested SSH,
 generic PTY selection/elevation, script bytes, output/encoding, host-key

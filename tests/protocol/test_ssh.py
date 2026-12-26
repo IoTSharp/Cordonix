@@ -318,7 +318,7 @@ class Client:
         assert self.process.returncode == 0
 
 
-def openssh_fixture(driver, binary, cwd, port, pilot):
+def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False):
     """Supply the native driver with a temporary Ed25519 identity and isolated trust files."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -338,8 +338,13 @@ def openssh_fixture(driver, binary, cwd, port, pilot):
     hosts.write_bytes(f"[127.0.0.1]:{port} {KEY.get_name()} {KEY.get_base64()}\n".encode("ascii"))
     empty.touch()
     target = {"host": "127.0.0.1", "port": port, "user": "fixture", "private_key_path": str(identity)}
+    profiles = Path(cwd, "SSH profiles.json")
+    profiles.write_text(json.dumps({"system": {"target": target, "known_hosts_path": str(hosts)},
+                                    "pinned": {"target": native}}), encoding="utf-8")
     args = [str(driver.resolve()), "--ssh-loopback", str(binary.resolve()), json.dumps(target),
-            json.dumps(str(hosts)), json.dumps(str(empty))]
+            json.dumps(str(hosts)), json.dumps(str(empty)), json.dumps(str(profiles))]
+    if sftp:
+        args = [args[0], "--sftp-loopback", args[2], json.dumps(str(profiles))]
     if pilot:
         args.append("--pilot")
     budget()
@@ -454,7 +459,7 @@ def main():
             client.close()
             check("MCP session shuts down cleanly", client.process.returncode == 0)
             if options.openssh_driver:
-                openssh_fixture(options.openssh_driver, options.binary, cwd, port, options.pilot)
+                openssh_fixture(options.openssh_driver, options.binary, cwd, port, options.pilot, target)
         finally:
             STOP.set()
             listener.close()

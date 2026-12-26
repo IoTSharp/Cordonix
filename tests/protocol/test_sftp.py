@@ -75,7 +75,7 @@ class Files(paramiko.SFTPServerInterface):
         try:
             filename = self.path(path)
             descriptor = os.open(filename, flags | getattr(os, 'O_BINARY', 0), 0o600)
-            if path == '/lost-open.bin':
+            if path in ('/lost-open.bin', '/second-lost-open.bin'):
                 os.close(descriptor)
                 self.transport.close()
                 return paramiko.SFTP_FAILURE
@@ -187,7 +187,12 @@ def main():
             result = call(dict(base,action='read',path='/slow.bin'),cancel=True)
             check('opened SFTP handle is freed after MCP cancellation', result['status']=='cancelled' and result['remote_outcome']=='unknown' and result['cleanup_complete'] and result['session_allocations_remaining']==0, result)
             client.close()
-            if len(sys.argv) >= 3:
+            if len(sys.argv) >= 4 and sys.argv[3] == '--openssh':
+                local = Path(workspace, 'client')
+                local.mkdir()
+                fixture.openssh_fixture(Path(sys.argv[2]), Path(sys.argv[1]), local, target['port'],
+                                        '--pilot' in sys.argv[4:], target, sftp=True)
+            elif len(sys.argv) >= 3:
                 local = Path(workspace, 'client')
                 local.mkdir()
                 args = [str(Path(sys.argv[2]).resolve()), '--sftp-loopback',

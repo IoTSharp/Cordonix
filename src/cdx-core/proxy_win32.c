@@ -25,7 +25,46 @@ static tunnel_result socks_connect(proxy_context *, SOCKET);
 static uint64_t part_deadline(const cdx_proxy_request *, unsigned int, unsigned int);
 static void close_socket(proxy_context *, SOCKET);
 
-void cdx_proxy_connect(const cdx_proxy_request *request, cdx_proxy_result *result) {
+/* SSH keeps room for key exchange and authentication after TCP negotiation. */
+static int local_address(const char *host, int *loopback) {
+    if (!host) return 0;
+    struct in6_addr ip6;
+    unsigned char ip[4];
+    if (InetPtonA(AF_INET, host, ip) != 1) {
+        if (InetPtonA(AF_INET6, host, &ip6) != 1) return 0;
+        if (!IN6_IS_ADDR_V4MAPPED(&ip6)) {
+            *loopback = IN6_IS_ADDR_LOOPBACK(&ip6);
+            return *loopback || IN6_IS_ADDR_LINKLOCAL(&ip6) || (ip6.s6_addr[0] & 0xfeu) == 0xfcu;
+        }
+        memcpy(ip, ip6.s6_addr + 12, sizeof(ip));
+    }
+    *loopback = ip[0] == 127;
+    return *loopback || ip[0] == 10 || (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) ||
+        (ip[0] == 192 && ip[1] == 168) || (ip[0] == 169 && ip[1] == 254);
+}
+
+cdx_proxy_ssh_budget cdx_proxy_plan_ssh(const char *host, unsigned int remaining_ms) {
+    cdx_proxy_ssh_budget plan = {0};
+    int loopback = 0;
+    unsigned int limit;
+    plan.private_hop = local_address(host, &loopback);
+    if (loopback) { plan.direct_ms = remaining_ms; return plan; }
+    limit = plan.private_hop ? 5000u : 1000u;
+    plan.direct_ms = plan.private_hop ? remaining_ms - remaining_ms / 3u : remaining_ms / 4u;
+    if (plan.direct_ms > limit) plan.direct_ms = limit;
+    limit = plan.private_hop ? 1500u : 8000u;
+    plan.fallback_ms = remaining_ms / 2u;
+    if (plan.fallback_ms > limit) plan.fallback_ms = limit;
+    return plan;
+}
+
+static unsigned int ssh_time_left(const cdx_proxy_request *request, uint64_t now) {
+    uint64_t left = request->deadline_ms > now ? request->deadline_ms - now : 0;
+    return left > UINT32_MAX ? UINT32_MAX : (unsigned int)left;
+}
+
+static void connect_with_budget(const cdx_proxy_request *request, cdx_proxy_result *result, cdx_proxy_ssh_budget *budget) {
+    cdx_proxy_request fallback;
     proxy_context context;
     unsigned short explicit_port = 0, defaults[2] = {7890u, 1080u};
     const unsigned short *ports;
@@ -38,10 +77,21 @@ void cdx_proxy_connect(const cdx_proxy_request *request, cdx_proxy_result *resul
     if (!validate(request, &mode, &explicit_port)) return;
     context.request = request; context.result = result; context.deadline = request->deadline_ms;
     if (stopped(&context)) return;
+    if (budget) {
+        uint64_t now = GetTickCount64();
+        unsigned int left = ssh_time_left(request, now);
+        cdx_proxy_ssh_budget plan = cdx_proxy_plan_ssh(request->host, left);
+        budget->private_hop = plan.private_hop;
+        if (!mode && !plan.fallback_ms) mode = 1;
+        if (mode < 2) {
+            budget->direct_ms = mode ? left : plan.direct_ms;
+            context.deadline = now + budget->direct_ms;
+        }
+    }
     if (!mode || mode == 1) {
         if (!request->skip_direct) {
             result->direct_attempted = 1;
-            context.deadline = mode == 1 ? request->deadline_ms : part_deadline(request, 1000u, 4u);
+            if (!budget && !mode) context.deadline = part_deadline(request, 1000u, 4u);
             socket_value = connect_ip(&context, request->host, (unsigned short)request->port);
             if (socket_value != INVALID_SOCKET) {
                 result->socket = (uintptr_t)socket_value; result->status = "completed";
@@ -53,6 +103,14 @@ void cdx_proxy_connect(const cdx_proxy_request *request, cdx_proxy_result *resul
             if (stopped(&context)) return;
         }
         if (mode == 1) { result->status = "connection_error"; return; }
+    }
+    if (budget && !mode) {
+        uint64_t now = GetTickCount64();
+        fallback = *request;
+        budget->fallback_ms = cdx_proxy_plan_ssh(request->host, ssh_time_left(request, now)).fallback_ms;
+        fallback.deadline_ms = now + budget->fallback_ms;
+        request = &fallback;
+        context.request = request;
     }
     if (mode >= 2) { ports = &explicit_port; count = 1u; }
     else { ports = request->candidate_count ? request->candidate_ports : defaults; count = request->candidate_count ? request->candidate_count : 2u; }
@@ -105,6 +163,15 @@ void cdx_proxy_connect(const cdx_proxy_request *request, cdx_proxy_result *resul
     }
     context.deadline = request->deadline_ms;
     if (!stopped(&context) && strcmp(result->status, "proxy_error")) result->status = "proxy_unavailable";
+}
+
+void cdx_proxy_connect(const cdx_proxy_request *request, cdx_proxy_result *result) {
+    connect_with_budget(request, result, NULL);
+}
+
+void cdx_proxy_connect_ssh(const cdx_proxy_request *request, cdx_proxy_result *result, cdx_proxy_ssh_budget *budget) {
+    memset(budget, 0, sizeof(*budget));
+    connect_with_budget(request, result, budget);
 }
 
 void cdx_proxy_close(uintptr_t socket_value) {

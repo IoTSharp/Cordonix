@@ -30,5 +30,15 @@ typedef struct cdx_proxy_result {
 
 /* The caller owns Winsock initialization and the returned connected socket. */
 void cdx_proxy_connect(const cdx_proxy_request *, cdx_proxy_result *);
+typedef struct cdx_proxy_ssh_budget {
+    unsigned int direct_ms, fallback_ms;
+    int private_hop;
+} cdx_proxy_ssh_budget;
+
+#ifdef _WIN32
+/* Automatic first-hop limits at the given instant. Recalculate after a failed direct attempt. */
+cdx_proxy_ssh_budget cdx_proxy_plan_ssh(const char *host, unsigned int remaining_ms);
+void cdx_proxy_connect_ssh(const cdx_proxy_request *, cdx_proxy_result *, cdx_proxy_ssh_budget *);
+#endif
 void cdx_proxy_close(uintptr_t socket_value);
 #endif

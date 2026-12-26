@@ -32,7 +32,250 @@ static int openssh_call(wire_client *client, const char *target, const char *hos
     return valid;
 }
 
-static int ssh_loopback(const char *program, const char *target, const char *hosts, const char *empty, int pilot) {
+static int profile_call(wire_client *client, const char *profiles, const char *name, const char *fields, cdx_json *data) {
+    cdx_json_output args;
+    int ok;
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"profiles_path\":"); cdx_json_raw(&args, profiles);
+    cdx_json_raw(&args, ",\"profile\":"); cdx_json_quote(&args, name, strlen(name));
+    cdx_json_raw(&args, ","); cdx_json_raw(&args, fields); cdx_json_raw(&args, "}");
+    ok = !args.failed && tool_call(client, "ssh", args.data, total + 2u, data);
+    cdx_json_output_free(&args);
+    return ok;
+}
+
+static int by_id(wire_client *client, const char *action, const char *id, cdx_json *data) {
+    char fields[180];
+    int n = snprintf(fields, sizeof(fields), "{\"action\":\"tunnel_%s\",\"tunnel_id\":\"%s\"}", action, id);
+    return n > 0 && (size_t)n < sizeof(fields) && tool_call(client, "ssh", fields, total + 2u, data);
+}
+
+static int round_trip(SOCKET from, SOCKET to, unsigned char tag) {
+    char bytes[4] = {(char)tag, 0, '\n', '\xff'}, copy[4];
+    int received = 0;
+    if (send(from, bytes, sizeof(bytes), 0) != (int)sizeof(bytes)) return 0;
+    for (int i = 0; i < 4 && received < 4 && GetTickCount64() < deadline; ++i) {
+        fd_set readers;
+        struct timeval wait = {2, 0};
+        FD_ZERO(&readers); FD_SET(to, &readers);
+        if (select(0, &readers, NULL, NULL, &wait) != 1) return 0;
+        int got = recv(to, copy + received, 4 - received, 0);
+        if (got <= 0) return 0;
+        received += got;
+    }
+    return received == 4 && !memcmp(bytes, copy, sizeof(bytes));
+}
+
+static void concurrent_forward(wire_client *client, const char *profiles, const char *name, int pilot) {
+    struct sockaddr_in target = {0}, local;
+    SOCKET listener = INVALID_SOCKET, front[2] = {INVALID_SOCKET,INVALID_SOCKET}, back[2] = {INVALID_SOCKET,INVALID_SOCKET};
+    char args[300], id[33] = {0};
+    cdx_json data = {0};
+    int length = sizeof(target), valid = 0, count = pilot ? 1 : 2, node, port;
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2,2), &wsa)) { record("Initialize TCP fixture", 0); return; }
+    target.sin_family = AF_INET;
+    target.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == INVALID_SOCKET || bind(listener, (struct sockaddr *)&target, sizeof(target)) ||
+        getsockname(listener, (struct sockaddr *)&target, &length) || listen(listener, 2)) goto done;
+    snprintf(args, sizeof(args), "\"action\":\"tunnel_create\",\"remote_host\":\"127.0.0.1\","
+        "\"remote_port\":%u,\"timeout_ms\":7000,\"ttl_ms\":20000", (unsigned)ntohs(target.sin_port));
+    if (!profile_call(client, profiles, name, args, &data)) goto done;
+    node = cdx_json_get(&data, 0, "tunnel_id");
+    port = cdx_json_get(&data, 0, "local_port");
+    if (node < 0 || !data.nodes[node].string || strlen(data.nodes[node].string) != 32u || port < 0 ||
+        !bool_is(&data, "target_authenticated", 1) || !bool_is(&data, "active", 1) ||
+        !string_is(&data, 0, "backend", !strcmp(name, "system") ? "openssh" : "native")) {
+        int status = cdx_json_get(&data, 0, "status"), message = cdx_json_get(&data, 0, "message");
+        fprintf(stderr, "Tunnel %s: %s %.120s\n", name, status < 0 ? "?" : data.nodes[status].string,
+            message < 0 ? "?" : data.nodes[message].string);
+        goto done;
+    }
+    memcpy(id, data.nodes[node].string, sizeof(id));
+    local = target;
+    local.sin_port = htons((unsigned short)data.nodes[port].number);
+    cdx_json_free(&data);
+    for (int i = 0; i < count && GetTickCount64() < deadline; ++i) {
+        fd_set readers;
+        struct timeval wait = {3, 0};
+        front[i] = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (front[i] == INVALID_SOCKET || connect(front[i], (struct sockaddr *)&local, sizeof(local))) goto done;
+        FD_ZERO(&readers); FD_SET(listener, &readers);
+        if (select(0, &readers, NULL, NULL, &wait) != 1) goto done;
+        back[i] = accept(listener, NULL, NULL);
+        if (back[i] == INVALID_SOCKET || !round_trip(front[i], back[i], (unsigned char)(7 + i))) goto done;
+    }
+    valid = by_id(client, "check", id, &data) && bool_is(&data, "forwarding", 1) &&
+        number_is(&data, "active_connections", (unsigned)count);
+    cdx_json_free(&data);
+    for (int i = count - 1; valid && i >= 0; --i)
+        valid = GetTickCount64() < deadline && round_trip(back[i], front[i], (unsigned char)(21 + i));
+    if (valid && count == 2) {
+        closesocket(front[1]); front[1] = INVALID_SOCKET;
+        valid = round_trip(front[0], back[0], 37) && round_trip(back[0], front[0], 38);
+    }
+    valid = valid && by_id(client, "close", id, &data) && bool_is(&data, "cleanup_complete", 1);
+done:
+    cdx_json_free(&data);
+    if (listener != INVALID_SOCKET) closesocket(listener);
+    for (int i = 0; i < 2; ++i) {
+        if (front[i] != INVALID_SOCKET) closesocket(front[i]);
+        if (back[i] != INVALID_SOCKET) closesocket(back[i]);
+    }
+    WSACleanup();
+    record(!strcmp(name, "system") ? "OpenSSH independent TCP streams and active close" :
+        "Native independent TCP streams and active close", valid);
+}
+
+static void system_listener_cases(wire_client *client, const char *target, const char *empty, const char *profiles) {
+    cdx_json_output args;
+    cdx_json data = {0};
+    char id[33] = {0};
+    int node, valid;
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"action\":\"tunnel_create\",\"remote_host\":\"127.0.0.1\",\"remote_port\":22,"
+        "\"timeout_ms\":5000,\"target\":");
+    cdx_json_raw(&args, target);
+    cdx_json_raw(&args, ",\"known_hosts_path\":");
+    cdx_json_raw(&args, empty); cdx_json_raw(&args, "}");
+    valid = !args.failed && tool_call(client, "ssh", args.data, total + 2u, &data);
+    record("OpenSSH listener cannot start with an untrusted host key", valid &&
+        string_is(&data, 0, "status", "openssh_error") && string_is(&data, 0, "error_kind", "host_key_untrusted") &&
+        bool_is(&data, "cleanup_complete", 1) && cdx_json_get(&data, 0, "tunnel_id") < 0);
+    cdx_json_free(&data);
+    cdx_json_output_free(&args);
+    valid = profile_call(client, profiles, "system",
+        "\"action\":\"tunnel_create\",\"remote_host\":\"127.0.0.1\",\"remote_port\":22,"
+        "\"timeout_ms\":5000,\"ttl_ms\":1000", &data);
+    node = valid ? cdx_json_get(&data, 0, "tunnel_id") : -1;
+    valid = node >= 0 && data.nodes[node].string && strlen(data.nodes[node].string) == 32u;
+    if (valid) memcpy(id, data.nodes[node].string, sizeof(id));
+    cdx_json_free(&data);
+    if (valid) Sleep(1200);
+    valid = valid && by_id(client, "check", id, &data) && string_is(&data, 0, "status", "inactive");
+    cdx_json_free(&data);
+    record("OpenSSH lease ends without an application connection", valid && by_id(client, "close", id, &data) &&
+        bool_is(&data, "cleanup_complete", 1));
+    cdx_json_free(&data);
+}
+
+static void handshake_samples(wire_client *client, const char *target, int pilot) {
+    cdx_json_output args;
+    unsigned int completed = 0, failed = 0, count = pilot ? 1u : 64u;
+    ULONGLONG end = GetTickCount64() + 20000u;
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"action\":\"probe\",\"proxy\":\"direct\",\"timeout_ms\":1800,\"target\":");
+    cdx_json_raw(&args, target); cdx_json_raw(&args, "}");
+    for (unsigned int i = 0; i < count && GetTickCount64() < end && GetTickCount64() < deadline; ++i) {
+        cdx_json data = {0};
+        int ok = !args.failed && tool_call(client, "ssh", args.data, 7100u + i, &data);
+        int kex = cdx_json_get(&data, 0, "kex_method"), host = cdx_json_get(&data, 0, "host_key_method");
+        int ms = cdx_json_get(&data, 0, "handshake_ms"), calls = cdx_json_get(&data, 0, "handshake_calls");
+        int rc = cdx_json_get(&data, 0, "libssh2_error");
+        ok = ok && string_is(&data, 0, "status", "completed") && bool_is(&data, "cleanup_complete", 1) &&
+            bool_is(&data, "target_authenticated", 0) && string_is(&data, 0, "remote_outcome", "not_run") &&
+            kex >= 0 && data.nodes[kex].string && host >= 0 && data.nodes[host].string &&
+            ms >= 0 && calls >= 0 && data.nodes[calls].number >= 1;
+        if (ok) ++completed; else ++failed;
+        if (!ok || !(i % 16u))
+            printf("Handshake sample %u: kex=%s host=%s ms=%.0f calls=%.0f code=%.0f\n", i+1u,
+                kex >= 0 && data.nodes[kex].string ? data.nodes[kex].string : "none",
+                host >= 0 && data.nodes[host].string ? data.nodes[host].string : "none",
+                ms >= 0 ? data.nodes[ms].number : 0, calls >= 0 ? data.nodes[calls].number : 0,
+                rc >= 0 ? data.nodes[rc].number : 0);
+        cdx_json_free(&data);
+        Sleep(15);
+    }
+    cdx_json_output_free(&args);
+    printf("Independent probes: %u completed, %u failed\n", completed, failed);
+    record("Independent handshake samples have negotiated metadata and no login", completed == count);
+}
+
+static void tunnel_loopback(wire_client *client, const char *target, const char *profiles, int pilot) {
+    char fields[350], id[33], pin[65];
+    cdx_json peer = {0}, data = {0};
+    int valid = cdx_json_parse(&peer, target, strlen(target));
+    int port = valid ? cdx_json_get(&peer, 0, "port") : -1;
+    unsigned int remote = port >= 0 ? (unsigned int)peer.nodes[port].number : 0;
+    int node;
+    unsigned int local;
+    cdx_json_free(&peer);
+    valid = profile_call(client, profiles, "system", "\"action\":\"execute\",\"script\":\"printf profile\\n\"", &data);
+    record("OpenSSH profile selects trusted identity and preserves script", valid && string_is(&data, 0, "status", "completed") &&
+        string_is(&data, 0, "backend_reason", "known_hosts") && string_is(&data, 0, "stdout", "profile"));
+    cdx_json_free(&data);
+    snprintf(fields, sizeof(fields), "\"action\":\"tunnel_create\",\"remote_host\":\"127.0.0.1\","
+        "\"remote_port\":%u,\"timeout_ms\":5000,\"ttl_ms\":20000", remote);
+    valid = profile_call(client, profiles, "pinned", fields, &data);
+    node = valid ? cdx_json_get(&data, 0, "proxy") : -1;
+    if (node >= 0) {
+        int local_hop = cdx_json_get(&data, node, "private_first_hop");
+        int budget = cdx_json_get(&data, node, "direct_budget_ms");
+        int fallback = cdx_json_get(&data, node, "fallback_budget_ms");
+        record("Loopback retains the direct deadline and does not probe proxies", local_hop >= 0 &&
+            data.nodes[local_hop].boolean && budget >= 0 && data.nodes[budget].number > 1000 &&
+            data.nodes[budget].number <= 5000 && fallback >= 0 && !data.nodes[fallback].number);
+    } else record("Loopback proxy budget present", 0);
+    node = valid ? cdx_json_get(&data, 0, "local_port") : -1;
+    local = node >= 0 ? (unsigned int)data.nodes[node].number : 0;
+    node = valid ? cdx_json_get(&data, 0, "tunnel_id") : -1;
+    valid = local && node >= 0 && data.nodes[node].string && strlen(data.nodes[node].string) == 32u &&
+        string_is(&data, 0, "status", "completed") && string_is(&data, 0, "backend", "native") &&
+        string_is(&data, 0, "local_host", "127.0.0.1") && bool_is(&data, "active", 1) &&
+        bool_is(&data, "target_authenticated", 1);
+    if (valid) memcpy(id, data.nodes[node].string, sizeof(id));
+    node = valid ? cdx_json_get(&data, 0, "host_key_sha256") : -1;
+    valid = valid && node >= 0 && data.nodes[node].string && strlen(data.nodes[node].string) == 64u;
+    if (valid) memcpy(pin, data.nodes[node].string, sizeof(pin));
+    record("Pinned profile creates an authenticated loopback listener", valid);
+    cdx_json_free(&data);
+    if (!valid) return;
+    snprintf(fields, sizeof(fields), "{\"action\":\"probe\",\"target\":{\"host\":\"127.0.0.1\","
+        "\"port\":%u,\"host_key_sha256\":\"%s\"},\"timeout_ms\":4500}", local, pin);
+    valid = tool_call(client, "ssh", fields, total + 2u, &data);
+    node = cdx_json_get(&data, 0, "proxy");
+    record("A real SSH handshake crosses the tunnel and verifies the expected server", valid &&
+        string_is(&data, 0, "status", "completed") && bool_is(&data, "target_ssh_verified", 1) &&
+        string_is(&data, node, "selected_proxy", "direct"));
+    cdx_json_free(&data);
+    valid = by_id(client, "check", id, &data);
+    record("Tunnel check observes a forwarded connection", valid && bool_is(&data, "active", 1) && number_is(&data, "connections", 1));
+    cdx_json_free(&data);
+    if (!pilot) {
+        valid = by_id(client, "get", id, &data);
+        record("Get preserves tunnel endpoints", valid && number_is(&data, "remote_port", remote) && number_is(&data, "local_port", local));
+        cdx_json_free(&data);
+        valid = tool_call(client, "ssh", "{\"action\":\"tunnel_list\"}", total + 2u, &data);
+        node = valid ? cdx_json_get(&data, 0, "tunnels") : -1;
+        record("Only the session's listener is listed", node >= 0 && string_is(&data, data.nodes[node].first, "tunnel_id", id));
+        cdx_json_free(&data);
+    }
+    valid = by_id(client, "close", id, &data);
+    record("Close waits for worker and channel cleanup", valid && bool_is(&data, "active", 0) && bool_is(&data, "cleanup_complete", 1));
+    cdx_json_free(&data);
+    valid = by_id(client, "check", id, &data);
+    record("Closed tunnel ID disappears", valid && string_is(&data, 0, "status", "not_found"));
+    cdx_json_free(&data);
+    if (!pilot) {
+        snprintf(fields, sizeof(fields), "\"action\":\"tunnel_create\",\"remote_host\":\"127.0.0.1\","
+            "\"remote_port\":%u,\"local_port\":%u,\"ttl_ms\":1000", remote, local);
+        valid = profile_call(client, profiles, "pinned", fields, &data);
+        node = valid ? cdx_json_get(&data, 0, "tunnel_id") : -1;
+        valid = node >= 0 && data.nodes[node].string && strlen(data.nodes[node].string) == 32u;
+        record("Released port can be rebound", valid);
+        if (valid) memcpy(id, data.nodes[node].string, sizeof(id));
+        cdx_json_free(&data);
+        if (valid) {
+            Sleep(1150);
+            valid = by_id(client, "check", id, &data);
+            record("TTL stops an idle listener", valid && string_is(&data, 0, "status", "inactive") && bool_is(&data, "active", 0));
+            cdx_json_free(&data);
+        }
+    }
+}
+
+static int ssh_loopback(const char *program, const char *target, const char *hosts, const char *empty, const char *profiles, int pilot) {
     wire_client client;
     cdx_json data = {0};
     int node, valid;
@@ -47,6 +290,10 @@ static int ssh_loopback(const char *program, const char *target, const char *hos
         bool_is(&data, "target_authenticated", 1) && bool_is(&data, "target_ssh_verified", 1) &&
         string_is(&data, 0, "stdout", "中文 $(literal)") && string_is(&data, 0, "stderr", "err"));
     cdx_json_free(&data);
+    if (passed == total) tunnel_loopback(&client, target, profiles, pilot);
+    if (passed == total) concurrent_forward(&client, profiles, "pinned", pilot);
+    if (passed == total) concurrent_forward(&client, profiles, "system", pilot);
+    if (!pilot && passed == total) system_listener_cases(&client, target, empty, profiles);
     if (!pilot && passed == total) {
         cdx_json_output probe;
         cdx_json_output_init(&probe);
@@ -64,12 +311,14 @@ static int ssh_loopback(const char *program, const char *target, const char *hos
                              "openssh_error", "unknown", &data);
         node = cdx_json_get(&data, 0, "exit_code");
         record("OpenSSH refuses unknown host keys and keeps client 255 separate", valid &&
+            string_is(&data, 0, "error_kind", "host_key_untrusted") &&
             number_is(&data, "client_exit_code", 255) && node >= 0 && data.nodes[node].type == CDX_JSON_NULL &&
             string_is(&data, 0, "stdout", ""));
         cdx_json_free(&data);
         valid = openssh_call(&client, target, hosts, "\"script\":\"printf ran; exit 255\\n\",\"timeout_ms\":5000",
                              "openssh_error", "unknown", &data);
-        record("Actual remote exit 255 remains ambiguous", valid && string_is(&data, 0, "stdout", "ran"));
+        record("Actual remote exit 255 remains ambiguous", valid && string_is(&data, 0, "stdout", "ran") &&
+            cdx_json_get(&data, 0, "error_kind") >= 0 && data.nodes[cdx_json_get(&data, 0, "error_kind")].type == CDX_JSON_NULL);
         cdx_json_free(&data);
         valid = openssh_call(&client, target, hosts,
             "\"script\":\"yes x | head -c 131072\\n\",\"proxy\":\"direct\",\"output_limit_bytes\":131072,\"timeout_ms\":8000",
@@ -96,6 +345,8 @@ static int ssh_loopback(const char *program, const char *target, const char *hos
             number_is(&data, "exit_code", 0) && bool_is(&data, "target_authenticated", 1));
         cdx_json_free(&data);
     }
+    if (passed == total && (pilot || GetEnvironmentVariableW(L"CDX_SSH_PROBE_SAMPLES", NULL, 0)))
+        handshake_samples(&client, target, pilot);
     record("Stop SSH MCP client", wire_stop(&client));
     printf("OpenSSH checks passed %u/%u\n", passed, total);
     return passed == total ? 0 : 1;

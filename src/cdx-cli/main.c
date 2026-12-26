@@ -4,6 +4,7 @@
 #include "request_queue.h"
 #include "install_win32.h"
 #include "cdx/phone.h"
+#include "cdx/ssh.h"
 #include "cdx/screenshot.h"
 #include "cdx/vnc.h"
 #include <io.h>
@@ -17,7 +18,7 @@
 #define SESSION_MAX_MS (24ull * 60ull * 60ull * 1000ull)
 #define SESSION_MAX_REQUESTS 100000u
 typedef struct input_reader { HANDLE available, consumed, stop; char *line; size_t line_length; int eof, oversized; } input_reader;
-typedef struct active_request { HANDLE thread, cancel; cdx_json json; cdx_json_output reply; int params, id; cdx_phone_session *phone; const cdx_tool_catalog *catalog; ULONGLONG started_ms; } active_request;
+typedef struct active_request { HANDLE thread, cancel; cdx_json json; cdx_json_output reply; int params, id; cdx_phone_session *phone; cdx_ssh_session *ssh; const cdx_tool_catalog *catalog; ULONGLONG started_ms; } active_request;
 static CRITICAL_SECTION output_lock;
 int cdx_phone_ui(const wchar_t *target, int smoke);
 int cdx_phone_ui_tray(const wchar_t *target);
@@ -77,7 +78,7 @@ static void build_rpc_error(cdx_json_output *output, const cdx_json *json, int i
     cdx_json_quote(output, message, strlen(message));
     cdx_json_raw(output, "}}");
 }
-static void tool_response(const cdx_json *json, int params, int id, HANDLE cancellation, cdx_phone_session *phone, const cdx_tool_catalog *catalog, cdx_json_output *reply) {
+static void tool_response(const cdx_json *json, int params, int id, HANDLE cancellation, cdx_phone_session *phone, cdx_ssh_session *ssh, const cdx_tool_catalog *catalog, cdx_json_output *reply) {
     int name, arguments;
     cdx_json_output data, output;
     cdx_json parsed;
@@ -109,7 +110,7 @@ static void tool_response(const cdx_json *json, int params, int id, HANDLE cance
     }
     if (!strcmp(json->nodes[name].string, "phone") && arguments >= 0 && json->nodes[arguments].type == CDX_JSON_OBJECT)
         cdx_phone_session_call(phone, json, arguments, cancellation, &data);
-    else cdx_call_with_catalog(json->nodes[name].string, json, arguments, cancellation, &data, catalog);
+    else cdx_call_with_session(json->nodes[name].string, json, arguments, cancellation, &data, catalog, ssh);
     memset(&parsed, 0, sizeof(parsed));
     if (!data.failed && data.data && cdx_json_parse(&parsed, data.data, data.size)) {
         status_node = cdx_json_get(&parsed, 0, "status");
@@ -136,7 +137,7 @@ done:
 }
 static DWORD WINAPI execution_worker(void *context) {
     active_request *active = (active_request *)context;
-    tool_response(&active->json, active->params, active->id, active->cancel, active->phone, active->catalog, &active->reply);
+    tool_response(&active->json, active->params, active->id, active->cancel, active->phone, active->ssh, active->catalog, &active->reply);
     return 0;
 }
 static int finish_active(active_request *active, int cancel) {
@@ -154,7 +155,7 @@ static void reject_pending(const cdx_mcp_request *request, const active_request 
         active->thread ? &active->json : NULL, active->id, active->params, active->started_ms, GetTickCount64());
     send_output(&output); cdx_json_output_free(&output);
 }
-static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_session *phone, ULONGLONG deadline, const cdx_tool_catalog *catalog) {
+static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_session *phone, cdx_ssh_session *ssh, ULONGLONG deadline, const cdx_tool_catalog *catalog) {
     unsigned iteration;
     for (iteration = 0; iteration < CDX_MCP_QUEUE_CAPACITY && queue->count && GetTickCount64() < deadline; ++iteration) {
         cdx_mcp_request request;
@@ -169,12 +170,13 @@ static void run_pending(cdx_mcp_queue *queue, active_request *active, cdx_phone_
             active->json = request.json; active->id = request.id; active->params = request.params;
             active->catalog = catalog;
             active->phone = phone;
+            active->ssh = ssh;
             active->started_ms = GetTickCount64(); active->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
             active->thread = active->cancel ? CreateThread(NULL, 0, execution_worker, active, 0, NULL) : NULL;
             if (active->thread) return;
             if (active->cancel) CloseHandle(active->cancel);
             memset(active, 0, sizeof(*active)); rpc_error(&request.json, request.id, -32603, "Cannot start execution worker");
-        } else tool_response(&request.json, request.params, request.id, NULL, phone, catalog, NULL);
+        } else tool_response(&request.json, request.params, request.id, NULL, phone, ssh, catalog, NULL);
         cdx_json_free(&request.json);
     }
 }
@@ -215,6 +217,7 @@ static int run_mcp(cdx_tool_profile profile) {
     ULONGLONG deadline = GetTickCount64() + SESSION_MAX_MS;
     int initialized = 0;
     const cdx_tool_catalog catalog = cdx_tool_profile_catalog(profile);
+    cdx_ssh_session ssh = {0};
     cdx_phone_session *phone = cdx_phone_session_create();
     if (!phone) return 1;
     memset(&reader, 0, sizeof(reader)); memset(&active, 0, sizeof(active)); memset(&queue, 0, sizeof(queue));
@@ -233,7 +236,7 @@ static int run_mcp(cdx_tool_profile profile) {
         size_t input_bytes;
         (void)finish_active(&active, 0);
         if (reader.eof) break;
-        run_pending(&queue, &active, phone, deadline, &catalog);
+        run_pending(&queue, &active, phone, &ssh, deadline, &catalog);
         now = GetTickCount64();
         if (now >= deadline) break;
         remaining = (DWORD)(deadline - now);
@@ -319,6 +322,7 @@ static int run_mcp(cdx_tool_profile profile) {
         ExitProcess(1);
     }
     cdx_workspace_clear();
+    cdx_ssh_session_clear(&ssh);
     cdx_phone_session_destroy(phone);
     CloseHandle(reader.available); CloseHandle(reader.consumed); CloseHandle(reader.stop);
     return reader.oversized ? 2 : 0;

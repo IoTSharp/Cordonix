@@ -4,9 +4,22 @@
 #include <string.h>
 #include <sys/stat.h>
 
+char *cdx_ssh_path(const char *path) { return strdup(path); }
+
 int cdx_ssh_literal_ip(const char *host) {
     struct in6_addr address;
     return inet_pton(AF_INET, host, &address) == 1 || inet_pton(AF_INET6, host, &address) == 1;
+}
+
+char *cdx_ssh_profiles_path(void) {
+    static const char suffix[] = "/.cordonix/ssh-profiles.json";
+    const char *home = getenv("HOME");
+    size_t length = home ? strlen(home) : 0;
+    char *path;
+    if (!length || length > 4096u - sizeof(suffix) || *home != '/') return NULL;
+    path = malloc(length + sizeof(suffix));
+    if (path) { memcpy(path, home, length); memcpy(path + length, suffix, sizeof(suffix)); }
+    return path;
 }
 
 int cdx_openssh_file(const char *path) {
@@ -14,12 +27,12 @@ int cdx_openssh_file(const char *path) {
     return path[0] == '/' && stat(path, &info) == 0 && S_ISREG(info.st_mode);
 }
 
-void cdx_openssh_run(const char *const *args, size_t count, cdx_exec_request *process, cdx_exec_result *result) {
+void cdx_openssh_run(const char *const *args, size_t count, cdx_exec_request *process, cdx_exec_result *result, cdx_exchange *exchange) {
     process->program = "/usr/bin/ssh";
     process->cwd = "/";
     process->args = args;
     process->arg_count = count;
-    if (cdx_can_execute(process)) (void)cdx_execute(process, result);
+    if (cdx_can_execute(process)) (void)cdx_execute_exchange(process, result, exchange);
     else result->status = CDX_SPAWN_ERROR;
 }
 

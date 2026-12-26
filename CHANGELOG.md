@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- SSH and SFTP choose a backend before connecting and report the selection,
+  authentication stage and diagnostic category. A named profile can supply
+  the connection independently of the calling project.
+- Native Windows SSH gives private first hops more direct TCP time, reserves
+  time after automatic proxy negotiation and keeps loopback direct.
+- Windows MCP sessions can create, list, get, check and close up to four
+  loopback forwards through native SSH or system OpenSSH. Both accept
+  concurrent connections. OpenSSH startup checks the listener's owner.
+- OpenSSH SFTP supports inline operations, single files and recursive
+  directory transfers with exclusive creation and byte verification.
+  Limits are 8 MiB per file and 64 MiB per tree.
+- Native SSH reports handshake duration, nonblocking call count and negotiated
+  methods. Direct handshakes use socket readiness under the request deadline.
+
 ## 0.10.0 - 2026-12-26
 
 - Added opt-in `ssh` execution through the installed OpenSSH client on Windows

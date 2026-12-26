@@ -16,7 +16,9 @@ static int sftp_check(wire_client *client, const char *target, const char *actio
     if (!length || length >= _countof(full) ||
         !WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, full, -1, path, sizeof(path), NULL, NULL)) return 0;
     cdx_json_output_init(&arguments);
-    cdx_json_raw(&arguments, "{\"target\":"); cdx_json_raw(&arguments, target);
+    /* The fixture supplies either a target object or a quoted profile file path. */
+    cdx_json_raw(&arguments, *target == '"' ? "{\"profile\":\"system\",\"profiles_path\":" : "{\"target\":");
+    cdx_json_raw(&arguments, target);
     cdx_json_raw(&arguments, ",\"action\":"); cdx_json_quote(&arguments, action, strlen(action));
     cdx_json_raw(&arguments, ",\"local_path\":"); cdx_json_quote(&arguments, path, strlen(path));
     cdx_json_raw(&arguments, ",\"path\":"); cdx_json_quote(&arguments, remote, strlen(remote));
@@ -26,6 +28,7 @@ static int sftp_check(wire_client *client, const char *target, const char *actio
     valid = !arguments.failed && tool_call(client, "sftp", arguments.data, total + 2, &data) &&
         string_is(&data, 0, "status", expected.status) && bool_is(&data, "cleanup_complete", 1) &&
         number_is(&data, "session_allocations_remaining", 0);
+    if (valid && *target == '"') valid = string_is(&data, 0, "backend", "openssh");
     if (valid && !strcmp(expected.status, "completed")) {
         valid = bool_is(&data, "matches", 1) && bool_is(&data, "target_ssh_verified", 1) &&
             string_is(&data, 0, "remote_outcome", "known") && string_is(&data, 0, "data_hex", "") &&
@@ -41,8 +44,14 @@ static int sftp_check(wire_client *client, const char *target, const char *actio
     } else if (valid && !strcmp(expected.status, "io_error")) {
         valid = string_is(&data, 0, "remote_outcome", "not_run") && number_is(&data, "transferred_bytes", 0);
     }
-    if (!valid) fprintf(stderr, "SFTP %s %s expected %s, received %.2048s\n",
-                        action, remote, expected.status, data.source ? data.source : "(no response)");
+    if (!valid) {
+        int status = cdx_json_get(&data, 0, "status"), message = cdx_json_get(&data, 0, "message");
+        int code = cdx_json_get(&data, 0, "client_exit_code");
+        fprintf(stderr, "SFTP %s %s expected %s, received %s (client %.0f, known %d) %.160s\n",
+            action, remote, expected.status, status >= 0 ? data.nodes[status].string : "(no response)",
+            code >= 0 ? data.nodes[code].number : -1.0, string_is(&data, 0, "remote_outcome", "known"),
+            message >= 0 ? data.nodes[message].string : "");
+    }
     cdx_json_free(&data);
     cdx_json_output_free(&arguments);
     return valid;
@@ -167,12 +176,47 @@ static void sftp_directories(wire_client *client, const char *target) {
            GetFileAttributesW(L"case") == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND);
 }
 
+static void sftp_inline_profile(wire_client *client, const char *profiles) {
+    static const struct { const char *fields, *status, *outcome; } cases[] = {
+        {"\"action\":\"write\",\"path\":\"/inline.bin\",\"allow_write\":true,\"data_hex\":\"00ff0d0a\"",
+            "completed", "known"},
+        {"\"action\":\"stat\",\"path\":\"/inline.bin\"", "completed", "known"},
+        {"\"action\":\"read\",\"path\":\"/inline.bin\",\"offset\":1,\"read_bytes\":2", "completed", "known"},
+        {"\"action\":\"write\",\"path\":\"/inline.bin\",\"allow_write\":true,\"data_hex\":\"01\"",
+            "sftp_error", "known"},
+        {"\"action\":\"read\",\"path\":\"/inline.bin\"", "completed", "known"},
+        {"\"action\":\"write\",\"path\":\"/second-lost-open.bin\",\"allow_write\":true,\"data_hex\":\"ab\"",
+            "openssh_error", "unknown"}
+    };
+    size_t i;
+    for (i = 0; i < sizeof(cases)/sizeof(cases[0]) && GetTickCount64() < deadline; ++i) {
+        cdx_json_output args;
+        cdx_json data = {0};
+        int valid;
+        cdx_json_output_init(&args);
+        cdx_json_raw(&args, "{\"profile\":\"system\",\"profiles_path\":"); cdx_json_raw(&args, profiles);
+        cdx_json_raw(&args, ","); cdx_json_raw(&args, cases[i].fields); cdx_json_raw(&args, ",\"timeout_ms\":4500}");
+        valid = !args.failed && tool_call(client, "sftp", args.data, total + 2u, &data) &&
+            string_is(&data, 0, "backend", "openssh") && string_is(&data, 0, "status", cases[i].status) &&
+            string_is(&data, 0, "remote_outcome", cases[i].outcome) && bool_is(&data, "cleanup_complete", 1);
+        if (i == 0) valid = valid && number_is(&data, "transferred_bytes", 4);
+        if (i == 1) valid = valid && number_is(&data, "file_size", 4);
+        if (i == 2) valid = valid && string_is(&data, 0, "data_hex", "ff0d");
+        if (i == 4) valid = valid && string_is(&data, 0, "data_hex", "00ff0d0a");
+        record(i == 5 ? "Lost OpenSSH SFTP create reply stays unknown" : "OpenSSH SFTP inline bytes and metadata", valid);
+        cdx_json_output_free(&args);
+        cdx_json_free(&data);
+    }
+    record("OpenSSH inline sequence stays within deadline", i == sizeof(cases)/sizeof(cases[0]));
+}
+
 static int sftp_loopback(const char *program, const char *target, int pilot) {
     wire_client client;
     deadline = GetTickCount64() + 40000;
     record("Start SFTP MCP client", initialize_client(&client, program));
     if (passed == total) sftp_files(&client, target, pilot);
     if (passed == total) sftp_directories(&client, target);
+    if (passed == total && *target == '"' && !pilot) sftp_inline_profile(&client, target);
     record("Stop SFTP MCP client", wire_stop(&client));
     printf("SFTP path checks passed %u/%u\n", passed, total);
     return passed == total ? 0 : 1;

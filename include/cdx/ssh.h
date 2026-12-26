@@ -41,6 +41,32 @@ typedef struct cdx_sftp_options {
     int recursive;
 } cdx_sftp_options;
 
+#define CDX_SSH_MAX_TUNNELS 4u
+typedef struct cdx_ssh_forward {
+    const char *remote_host;
+    unsigned int remote_port, local_port;
+    uint32_t ttl_ms;
+} cdx_ssh_forward;
+
+typedef struct cdx_ssh_tunnel cdx_ssh_tunnel;
+typedef struct cdx_ssh_session {
+    cdx_ssh_tunnel *slots[CDX_SSH_MAX_TUNNELS];
+} cdx_ssh_session;
+
+typedef struct cdx_ssh_tunnel_info {
+    char id[33], remote_host[254];
+    unsigned int local_port, remote_port, connections, failures, active_connections;
+    int openssh, count_known;
+    uint64_t remaining_ms;
+    int active, forwarding, cleanup_complete;
+} cdx_ssh_tunnel_info;
+
+#ifdef _WIN32
+void cdx_ssh_tunnel_inspect(cdx_ssh_tunnel *tunnel, cdx_ssh_tunnel_info *info);
+int cdx_ssh_tunnel_close(cdx_ssh_tunnel **slot);
+void cdx_ssh_session_clear(cdx_ssh_session *session);
+#endif
+
 typedef struct cdx_ssh_request {
     const char *action;
     const char *route;
@@ -54,14 +80,25 @@ typedef struct cdx_ssh_request {
     cdx_cancel_handle cancellation;
     const cdx_sftp_options *sftp;
     const char *proxy;
-    const char *backend; /* NULL selects the native backend. */
+    const char *backend; /* NULL or auto selects once, before any connection. */
     const char *known_hosts_path;
+    const cdx_ssh_forward *forward;
 } cdx_ssh_request;
 
 typedef struct cdx_ssh_result {
     const char *status;
     const char *stage;
     const char *message;
+    const char *backend;
+    const char *backend_reason;
+    const char *error_kind;
+    int libssh2_error;
+    uint64_t handshake_ms;
+    unsigned int handshake_calls;
+    char kex_method[128], host_key_method[128];
+    unsigned int direct_budget_ms;
+    unsigned int proxy_budget_ms;
+    int private_first_hop;
     char host_key_sha256[65];
     char bastion_host_key_sha256[65];
     const char *host_key_type;
@@ -97,8 +134,13 @@ typedef struct cdx_ssh_result {
     char difference_path[4097];
     size_t session_allocations_remaining;
     cdx_proxy_result proxy;
+    cdx_ssh_tunnel *tunnel; /* Successful creation transfers ownership to the session. */
 } cdx_ssh_result;
 
+cdx_path_char *cdx_ssh_path(const char *path);
+cdx_path_char *cdx_ssh_profiles_path(void);
+int cdx_openssh_file(const char *path);
+const char *cdx_ssh_select_backend(const cdx_ssh_request *request, const char **reason);
 void cdx_ssh_execute(const cdx_ssh_request *request, cdx_ssh_result *result);
 void cdx_ssh_result_free(cdx_ssh_result *result);
 #endif

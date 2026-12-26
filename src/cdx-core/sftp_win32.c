@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include "ssh_win32_internal.h"
+#include "sftp_tree.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +43,7 @@ static int code_path(const char *path) {
 }
 
 /* A READDIR entry must be a single literal component on both systems. */
-static int safe_component(const char *name, size_t n) {
+int cdx_sftp_safe_component(const char *name, size_t n) {
     size_t stem = 0;
     if (!n || name[n - 1u] == '.' || name[n - 1u] == ' ') return 0;
     for (size_t i = 0; i < n; ++i)
@@ -75,7 +76,7 @@ int cdx_sftp_validate_paths(const cdx_sftp_options *options) {
     path += drive ? 3 : 2;
     while (*path) {
         size_t length = strcspn(path, "/\\");
-        if (!safe_component(path, length)) return 0;
+        if (!cdx_sftp_safe_component(path, length)) return 0;
         path += length;
         if (*path) ++path;
     }
@@ -171,7 +172,7 @@ static int add_child(transfer *t, tree *list, const item *parent, const char *na
     char relative[REMOTE_CAP];
     int length;
     if (!strcmp(name, ".") || !strcmp(name, "..")) return 1;
-    if (code_path(name) || !safe_component(name, strlen(name)))
+    if (code_path(name) || !cdx_sftp_safe_component(name, strlen(name)))
         return fail(t, "validation_error", "Unsupported directory entry name");
     if (parent->depth >= DEPTH_LIMIT || list->count >= ENTRY_LIMIT)
         return fail(t, "limit_exceeded", "Directory exceeds 4096 entries or 32 levels");

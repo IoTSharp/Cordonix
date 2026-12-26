@@ -1,5 +1,57 @@
 # Handoff
 
+## SSH development build
+
+Check the connected full-profile schemas for `backend=auto`, `profile` and
+the five `tunnel_*` actions. The installed 0.10.0 connection inspected during
+development lacks those additions. Use [SSH selection](docs/native-ssh.md)
+and [SFTP verification](docs/native-sftp.md) for the new source build.
+Profiles are read-only, credentials remain external, and automatic selection
+makes one decision before any connection. OpenSSH SFTP reports the final
+protocol reply and client exit code independently.
+
+The Windows loopback C11 driver exercises native and OpenSSH identities.
+It checks two simultaneous binary TCP streams per backend, active close,
+strict host trust and lease expiry. The session owns four listeners. Native
+multiplexes up to eight clients per listener. OpenSSH runs as a foreground
+child in a Job Object. The Windows IP Helper API checks listener ownership.
+Verify application traffic separately from `tunnel_check`.
+
+Run the SFTP driver with `--openssh` for the system client and without it
+for native transfers. Both exercise nested Unicode and empty directories,
+content verification, no overwrite, invalid names and name collisions.
+OpenSSH permits 8 MiB per file and 64 MiB per directory tree.
+
+Keep the native handshake stage and numeric error when diagnosing fixture
+failures. Local runs encountered a timeout before dispatch and intermittent
+handshake failures, including libssh2 -8. In the bundled libssh2 1.11.1,
+`kex.c` wraps an exchange failure as -8 and `session.c` replaces the error
+text. Record `kex_method`, `host_key_method`, `handshake_calls` and
+`handshake_ms` with `stage` and `libssh2_error`. Direct socket readiness
+now replaces the fixed sleep on handshake waits. Three regular 64-probe runs
+and one ASan run passed (256 independent probes in total). The underlying
+intermittent failure remains unconfirmed. No application operation is replayed.
+
+Windows verification for the development tree passed `eng/test.cmd` with
+367/367 MCP checks and the independent 13-check tool-profile suite. Regular
+and ASan clients passed 28 native SSH, 27 SSH driver, 35 OpenSSH SFTP,
+28 native SFTP path, 11 native inline and 6 proxy checks. Eight affected C
+sources passed MSVC static analysis. Linux execution, installed runtime
+adoption and external servers were outside these local results.
+
+### Next SSH development work
+
+1. Reuse authenticated connections within an MCP session. Test two requests
+   against the same profile with distinct channels and one authentication.
+   Verify that changing identity, host trust or route prevents reuse. Check
+   expiry, cancellation, disconnect and MCP shutdown with the loopback driver.
+   Preserve unknown outcomes after dispatch and never replay a command.
+2. Stream OpenSSH SFTP files larger than 8 MiB. The current client in
+   `src/cdx-core/sftp_client.c` buffers an entire file. Exercise upload,
+   download and comparison with a larger binary fixture. Check bounded
+   memory, exclusive creation, readback verification, cancellation and
+   cleanup before updating the documented limits.
+
 ## SSH client choice (0.10.0)
 
 Check `tools/list` on a fresh full-profile connection. For an existing OpenSSH

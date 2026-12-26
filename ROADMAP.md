@@ -1,11 +1,17 @@
 # Cordonix Roadmap
 
-## SSH backend compatibility (0.10.0)
+## SSH development build
 
-The existing `ssh` operation now offers an explicit system OpenSSH backend
-for noninteractive scripts. Verify it with the [loopback driver](docs/native-ssh.md)
-and a fresh MCP session. Persistent port forwarding, native Ed25519 support,
-and OpenSSH file transfers remain separate work.
+The [SSH contract](docs/native-ssh.md) includes automatic client selection,
+named server profiles, private first-hop budgets, error classification and
+concurrent Windows loopback forwarding through native SSH or the system
+OpenSSH client. [OpenSSH SFTP](docs/native-sftp.md) supports files,
+recursive directory transfers and inline operations. The first release of OpenSSH
+script execution was 0.10.0. Inspect each live schema before adoption.
+
+Further work includes Linux tunnel ownership and native Ed25519 support.
+Use the optional native handshake sample run to track interoperability. Validate deployed
+routes and fresh-client adoption independently of loopback results.
 
 ## WinGet distribution
 

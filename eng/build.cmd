@@ -18,5 +18,5 @@ if not exist build\bin mkdir build\bin
 if not exist build\obj mkdir build\obj
 call eng\build-ssh.cmd
 if errorlevel 1 exit /b %errorlevel%
-cl.exe /nologo /TC /std:c11 /W4 /WX /O2 /MT /utf-8 %CDX_VERSION_DEFINE% /DUNICODE /D_UNICODE /DLIBSSH2_STATIC /Iinclude /Ithird_party\libssh2\include /Fobuild\obj\ /Febuild\bin\cdx.exe @eng\build-sources.rsp /link /Brepro /MANIFEST:EMBED build\ssh\libssh2.lib bcrypt.lib crypt32.lib ws2_32.lib advapi32.lib winhttp.lib bthprops.lib runtimeobject.lib user32.lib gdi32.lib shell32.lib ole32.lib windowscodecs.lib credui.lib uuid.lib
+cl.exe /nologo /TC /std:c11 /W4 /WX /O2 /MT /utf-8 %CDX_VERSION_DEFINE% /DUNICODE /D_UNICODE /DLIBSSH2_STATIC /Iinclude /Ithird_party\libssh2\include /Fobuild\obj\ /Febuild\bin\cdx.exe @eng\build-sources.rsp /link /Brepro /MANIFEST:EMBED build\ssh\libssh2.lib bcrypt.lib crypt32.lib ws2_32.lib iphlpapi.lib advapi32.lib winhttp.lib bthprops.lib runtimeobject.lib user32.lib gdi32.lib shell32.lib ole32.lib windowscodecs.lib credui.lib uuid.lib
 exit /b %errorlevel%

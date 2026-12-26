@@ -1,8 +1,11 @@
 # Cordonix
 
-**Cordonix 0.10.0 · System OpenSSH** · Select [`backend=openssh`](docs/native-ssh.md) for
-existing host aliases, Ed25519 identities or an SSH agent on Windows and Linux.
-The default Windows client retains explicit IP addresses and host-key pins.
+**SSH in the development build** · [Select a backend or reuse a named profile](docs/native-ssh.md).
+`ssh` and `sftp` default to `auto`. Windows native supports pinned endpoints,
+jumps and session-owned loopback listeners. OpenSSH supports Windows
+loopback forwarding and recursive file transfers with trusted aliases,
+agent identities and strict host verification on Windows and Linux. Check
+the connected schema before using development fields with a released client.
 
 **Cordonix 0.9.1 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
 by passing `local_path` and remote `path`. Set `recursive=true` for a directory.
@@ -176,9 +179,9 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 |---|---|
 | `tool_info` | Version, platform, document counters and the MCP server's active profile and advertised tool names |
 | `current_time` | Read the native realtime clock as ISO 8601 with a fixed UTC offset (default `+08:00`), without PowerShell or another shell |
-| `ssh` | Native Windows SSH for direct, jump and interactive bastion routes. Optional system OpenSSH for noninteractive execution on Windows and Linux. |
+| `ssh` | Native Windows probes, direct, jump, interactive bastions and [local forwarding](docs/native-ssh.md#forward-a-local-port-in-one-windows-mcp-session). OpenSSH for noninteractive execution on Windows and Linux, plus concurrent Windows forwarding. |
 | `http` | Native HTTP/HTTPS requests with WinHTTP, typed headers/body/proxy and bounded asynchronous cancellation |
-| `sftp` | [Transfer and compare files or directory trees](docs/native-sftp.md) over direct or jump SSH on Windows. Also supports `stat`, bounded `read` and exclusive `write`. |
+| `sftp` | [Transfer and compare](docs/native-sftp.md) files and directory trees with OpenSSH (8 MiB per file, 64 MiB per tree) or Windows native SSH (256 MiB). Both support `stat`, bounded `read` and exclusive `write`. |
 | `network` | Bounded TCP/Telnet exchange and MQTT 3.1.1 CONNECT/QoS0 PUBLISH |
 | `serial` | Passive COM enumeration/diagnosis and explicitly requested active probes or byte exchange |
 | `phone` | Experimental native Windows pairing/removal, retained connection, SMS, contact pages, call control and bounded waits |

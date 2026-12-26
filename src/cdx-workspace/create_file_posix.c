@@ -18,7 +18,12 @@ static cdx_create_status write_temporary(int file, const unsigned char *bytes, s
 cdx_create_status cdx_create_publish(const char *path, const unsigned char *bytes,
                                      size_t length, cdx_cancel_handle cancellation,
                                      cdx_create_result *result) {
-    uint64_t deadline = milliseconds() + 15000u;
+    return cdx_create_publish_until(path, bytes, length, cancellation, result, milliseconds() + 15000u);
+}
+
+cdx_create_status cdx_create_publish_until(const cdx_path_char *path, const unsigned char *bytes,
+                                           size_t length, cdx_cancel_handle cancellation,
+                                           cdx_create_result *result, uint64_t deadline) {
     size_t capacity = strlen(path) + sizeof(".cdx.tmp.XXXXXX");
     char *temporary_path = NULL, *directory = NULL, *separator;
     int temporary = -1, dir = -1, created = 0;

@@ -1,10 +1,62 @@
-# Native SFTP
+# SFTP file transfers
 
-Use `sftp` on Windows to copy a local file or directory to or from an
-SSH server, or to check two existing paths without writing. The MCP `full`
-profile advertises this tool. Check that its schema includes `local_path`
-before using path transfers. The 0.8.0 schema exposes only `stat`, `read` and
-`write`. Linux returns `not_supported`.
+The MCP `full` profile advertises `sftp`. Inspect the live schema before using
+`backend`, `profile` or path transfers. For older builds the native backend
+is Windows only. Use the [SSH selection and profile rules](native-ssh.md)
+for both commands and file operations.
+
+## OpenSSH files and directories
+
+The system client on Windows and Linux uses `ssh -s` with the SFTP v3
+subsystem. Strict known_hosts, aliases, optional identity files, cancellation
+and the same no-replay rules apply. It supports `stat`, inline `read` and
+exclusive `write`, plus `upload`, `download` and `compare` on individual
+regular files up to 8 MiB. Supply a trusted alias or a named profile.
+For a directory root set `recursive=true`. Both upload and download require
+a new destination and `allow_write=true`. The same profile supports a
+read-only comparison of existing trees.
+
+```json
+{
+  "action": "compare",
+  "profile": "lab",
+  "path": "/srv/exports/result.bin",
+  "local_path": "/home/operator/exports/result.bin"
+}
+```
+
+For example, this Windows call downloads a new tree through a trusted alias.
+
+```json
+{
+  "action": "download",
+  "target": { "host": "trusted-lab-alias" },
+  "path": "/srv/export",
+  "local_path": "D:\\checks\\export-01",
+  "recursive": true,
+  "allow_write": true,
+  "timeout_ms": 120000
+}
+```
+
+One OpenSSH SFTP session handles the whole request. Limits are 8 MiB per
+file, 64 MiB in aggregate, 4096 entries including the root, 1000 immediate
+children per directory, 32 levels and 255 UTF-8 bytes per child name. The
+full remote path must fit in 4096 bytes. Directory listings and LSTAT data
+are checked before a download creates the root. Links, special files and
+unsafe names are rejected. Windows rejects colliding remote sibling names
+before download. Empty files and directories are preserved.
+
+The client frames paths and binary data directly. It creates remote files
+exclusively, verifies uploads by reopening the file and reads a download
+twice before local create-only publication. Keep the source stable throughout.
+A server may omit the SSH exit status after acknowledging the final SFTP
+packet. Inspect `client_exit_code` separately. An interrupted write without
+a conclusive reply remains unknown. A local publication error may follow
+a confirmed remote read. Publication is per file. Incomplete trees can remain
+after interruption. Inspect both sides before another write. Use native
+Windows SFTP for larger transfers or pinned jumps. The remaining sections
+describe the native client and common fields.
 
 ## Choose an action
 
@@ -138,4 +190,6 @@ server against a temporary loopback SFTP endpoint. The full run includes a
 ```text
 python -B tests/protocol/test_sftp.py build/bin/cdx.exe build/protocol/cdx-stdio-tests.exe --pilot
 python -B tests/protocol/test_sftp.py build/bin/cdx.exe build/protocol/cdx-stdio-tests.exe
+python -B tests/protocol/test_sftp.py build/bin/cdx.exe build/protocol/cdx-stdio-tests.exe --openssh --pilot
+python -B tests/protocol/test_sftp.py build/bin/cdx.exe build/protocol/cdx-stdio-tests.exe --openssh
 ```

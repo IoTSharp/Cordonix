@@ -11,7 +11,12 @@ static cdx_create_status write_temporary(HANDLE file, const unsigned char *bytes
 cdx_create_status cdx_create_publish(const wchar_t *path, const unsigned char *bytes,
                                      size_t length, cdx_cancel_handle cancellation,
                                      cdx_create_result *result) {
-    ULONGLONG deadline = GetTickCount64() + 15000u;
+    return cdx_create_publish_until(path, bytes, length, cancellation, result, GetTickCount64() + 15000u);
+}
+
+cdx_create_status cdx_create_publish_until(const cdx_path_char *path, const unsigned char *bytes,
+                                           size_t length, cdx_cancel_handle cancellation,
+                                           cdx_create_result *result, uint64_t deadline) {
     size_t capacity = wcslen(path) + 80u;
     wchar_t *temporary_path = NULL;
     HANDLE temporary = INVALID_HANDLE_VALUE;

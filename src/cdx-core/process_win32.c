@@ -1,4 +1,4 @@
-#include "cdx/process.h"
+#include "process_exchange.h"
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -26,6 +26,8 @@ typedef struct cdx_pipe_reader {
 } cdx_pipe_reader;
 
 typedef struct cdx_input_writer {
+    cdx_exchange *exchange;
+    HANDLE replies;
     HANDLE pipe;
     const unsigned char *data;
     size_t size;
@@ -50,12 +52,22 @@ typedef struct cdx_owned_process {
 
 static DWORD cdx_validate_request(const cdx_exec_request *request);
 static int cdx_start(const cdx_exec_request *request, wchar_t *command, cdx_owned_process *owned, cdx_exec_result *result);
-static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *owned, cdx_exec_result *result, ULONGLONG deadline);
+static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *owned,
+                           cdx_exec_result *result, ULONGLONG deadline, cdx_process_watch *watch);
 static void cdx_cleanup(cdx_owned_process *owned, cdx_exec_result *result);
 static void cdx_close(cdx_owned_process *owned);
 static DWORD cdx_build_environment(const cdx_exec_request *request, ULONGLONG deadline, wchar_t **environment);
 
 cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result) {
+    return cdx_execute_exchange(request, result, NULL);
+}
+
+cdx_status cdx_execute_exchange(const cdx_exec_request *request, cdx_exec_result *result, cdx_exchange *exchange) {
+    return cdx_execute_watched(request, result, exchange, NULL);
+}
+
+cdx_status cdx_execute_watched(const cdx_exec_request *request, cdx_exec_result *result, cdx_exchange *exchange,
+                               cdx_process_watch *watch) {
     cdx_owned_process owned;
     wchar_t *command;
     ULONGLONG started = GetTickCount64();
@@ -74,6 +86,8 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
         return result->status;
     }
     ZeroMemory(&owned, sizeof(owned));
+    owned.output.deadline = started + request->timeout_ms + CDX_CLEANUP_MS + (watch ? watch->lease_ms : 0u);
+    owned.writer.exchange = exchange;
     result->win32_error = cdx_build_environment(request, started + request->timeout_ms, &owned.environment);
     if (result->win32_error) {
         result->status = result->win32_error == ERROR_CANCELLED ? CDX_CANCELLED :
@@ -82,7 +96,8 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
         return result->status;
     }
     if (cdx_start(request, command, &owned, result)) {
-        result->status = cdx_wait(request, &owned, result, started + request->timeout_ms);
+        if (watch) InterlockedExchange(&watch->pid, (LONG)result->pid);
+        result->status = cdx_wait(request, &owned, result, started + request->timeout_ms, watch);
     } else {
         result->win32_error = GetLastError();
         result->status = CDX_SPAWN_ERROR;
@@ -315,6 +330,26 @@ static DWORD WINAPI cdx_read_pipe(void *raw) {
     return 0;
 }
 
+static DWORD WINAPI exchange_io(void *raw) {
+    cdx_input_writer *writer = raw;
+    cdx_exchange *exchange = writer->exchange;
+    unsigned char data[CDX_PIPE_CHUNK];
+    /* The owner enforces cancellation and timeout by closing the entire job. */
+    for (size_t i = 0; i < 180000u && GetTickCount64() < writer->deadline; ++i) {
+        DWORD count;
+        if (exchange->size) {
+            DWORD size = (DWORD)(exchange->size > sizeof(data) ? sizeof(data) : exchange->size);
+            if (!WriteFile(writer->pipe, exchange->data, size, &count, NULL) || !count) break;
+            exchange->data += count;
+            exchange->size -= count;
+        } else if (!ReadFile(writer->replies, data, sizeof(data), &count, NULL) || !count ||
+                   !exchange->receive(exchange, data, count)) break;
+    }
+    CloseHandle(writer->pipe);
+    writer->pipe = NULL;
+    return 0;
+}
+
 static DWORD WINAPI cdx_write_stdin(void *raw) {
     cdx_input_writer *writer = (cdx_input_writer *)raw;
     size_t offset = 0, iteration;
@@ -367,8 +402,7 @@ static int cdx_start(const cdx_exec_request *request, wchar_t *command, cdx_owne
     InitializeCriticalSection(&owned->output.lock);
     owned->lock_initialized = 1;
     owned->output.limit = request->output_limit_bytes;
-    owned->output.deadline = GetTickCount64() + request->timeout_ms + CDX_CLEANUP_MS;
-    for (index = 0; index < 2; ++index) {
+    for (index = owned->writer.exchange ? 1u : 0u; index < 2; ++index) {
         owned->readers[index].pipe = owned->parent_pipes[index + 1];
         owned->readers[index].target = index == 0 ? &result->stdout_bytes : &result->stderr_bytes;
         owned->readers[index].state = &owned->output;
@@ -379,7 +413,9 @@ static int cdx_start(const cdx_exec_request *request, wchar_t *command, cdx_owne
     owned->writer.data = request->stdin_utf8;
     owned->writer.size = request->stdin_size;
     owned->writer.deadline = owned->output.deadline;
-    owned->threads[2] = CreateThread(NULL, 0, cdx_write_stdin, &owned->writer, 0, NULL);
+    owned->writer.replies = owned->parent_pipes[1];
+    owned->threads[2] = CreateThread(NULL, 0, owned->writer.exchange ? exchange_io : cdx_write_stdin,
+        &owned->writer, 0, NULL);
     if (!owned->threads[2]) return 0;
     owned->parent_pipes[0] = NULL;
     return ResumeThread(owned->pi.hThread) != (DWORD)-1;
@@ -392,9 +428,11 @@ static int cdx_expected(DWORD code, const cdx_exec_request *request) {
     return 0;
 }
 
-static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *owned, cdx_exec_result *result, ULONGLONG deadline) {
-    size_t iteration;
-    for (iteration = 0; iteration < request->timeout_ms / 20 + 2; ++iteration) {
+static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *owned,
+                           cdx_exec_result *result, ULONGLONG deadline, cdx_process_watch *watch) {
+    size_t iteration, limit = request->timeout_ms / 20u + 2u;
+    if (watch) limit += watch->lease_ms / 20u + 2u;
+    for (iteration = 0; iteration < limit; ++iteration) {
         DWORD wait;
         if (InterlockedCompareExchange(&owned->output.exceeded, 0, 0)) return CDX_OUTPUT_LIMIT;
         if (request->cancel_event && WaitForSingleObject(request->cancel_event, 0) == WAIT_OBJECT_0) return CDX_CANCELLED;
@@ -405,6 +443,10 @@ static cdx_status cdx_wait(const cdx_exec_request *request, cdx_owned_process *o
             return cdx_expected(result->exit_code, request) ? CDX_COMPLETED : CDX_FAILED;
         }
         if (wait == WAIT_FAILED) { result->win32_error = GetLastError(); return CDX_EXECUTION_ERROR; }
+        if (watch) {
+            LONG64 expires = InterlockedCompareExchange64(&watch->expires, 0, 0);
+            if (expires > 0) deadline = (ULONGLONG)expires;
+        }
         if (GetTickCount64() >= deadline) return CDX_TIMED_OUT;
     }
     return CDX_TIMED_OUT;

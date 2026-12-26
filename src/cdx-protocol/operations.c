@@ -1833,6 +1833,11 @@ void cdx_call(const char *operation, const cdx_json *request, int arguments, cdx
 
 void cdx_call_with_catalog(const char *operation, const cdx_json *request, int arguments,
                            cdx_cancel_handle cancellation, cdx_json_output *output, const cdx_tool_catalog *catalog) {
+    cdx_call_with_session(operation, request, arguments, cancellation, output, catalog, NULL);
+}
+
+void cdx_call_with_session(const char *operation, const cdx_json *request, int arguments,
+                           cdx_cancel_handle cancellation, cdx_json_output *output, const cdx_tool_catalog *catalog, struct cdx_ssh_session *ssh) {
     int valid = 1;
     unsigned long long id;
     workspace_slot *slot;
@@ -1867,7 +1872,7 @@ void cdx_call_with_catalog(const char *operation, const cdx_json *request, int a
     if (arguments < 0) { error_result(output, "validation_error", "arguments must be an object"); return; }
     if (!strcmp(operation, "current_time")) { current_time(request, arguments, output); return; }
     if (!strcmp(operation, "execute_program")) { (void)cdx_execute_program_call(request, arguments, cancellation, output); return; }
-    if (!strcmp(operation, "ssh")) { cdx_ssh_call(request, arguments, cancellation, output); return; }
+    if (!strcmp(operation, "ssh")) { cdx_ssh_session_call(ssh, request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "sftp")) { cdx_sftp_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "http")) { cdx_http_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "serial")) { cdx_serial_call(request, arguments, cancellation, output); return; }

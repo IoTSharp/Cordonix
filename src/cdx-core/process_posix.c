@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 
-#include "cdx/process.h"
+#include "process_exchange.h"
 
 #ifndef _WIN32
 
@@ -312,6 +312,10 @@ static ssize_t write_stdin(int fd, const void *data, size_t length) {
 }
 
 cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result) {
+    return cdx_execute_exchange(request, result, NULL);
+}
+
+cdx_status cdx_execute_exchange(const cdx_exec_request *request, cdx_exec_result *result, cdx_exchange *exchange) {
     int validation_error = 0;
     int input_pipe[2] = {-1, -1}, output_pipe[2] = {-1, -1}, error_pipe[2] = {-1, -1}, exec_pipe[2] = {-1, -1};
     int stdin_fd = -1, stdout_fd = -1, stderr_fd = -1, exec_fd = -1;
@@ -387,11 +391,11 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
     stdout_fd = output_pipe[0]; output_pipe[0] = -1;
     stderr_fd = error_pipe[0]; error_pipe[0] = -1;
     exec_fd = exec_pipe[0]; exec_pipe[0] = -1;
-    if (!set_nonblocking(stdout_fd) || !set_nonblocking(stderr_fd) || !set_nonblocking(exec_fd) || (request->stdin_size && !set_nonblocking(stdin_fd))) {
+    if (!set_nonblocking(stdout_fd) || !set_nonblocking(stderr_fd) || !set_nonblocking(exec_fd) || ((request->stdin_size || exchange) && !set_nonblocking(stdin_fd))) {
         result->posix_error = errno;
         reason = 3;
     }
-    if (!request->stdin_size) close_fd(&stdin_fd);
+    if (!request->stdin_size && !exchange) close_fd(&stdin_fd);
     while (polls++ < CDX_POSIX_MAX_POLLS) {
         struct pollfd descriptors[4] = {{0}};
         int descriptor_kind[4];
@@ -422,7 +426,7 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
         if (kill_sent && now >= cleanup_deadline) { cleanup_complete = 0; break; }
         if (stdout_fd >= 0) { descriptors[descriptor_count].fd = stdout_fd; descriptors[descriptor_count].events = POLLIN; descriptor_kind[descriptor_count++] = 1; }
         if (stderr_fd >= 0) { descriptors[descriptor_count].fd = stderr_fd; descriptors[descriptor_count].events = POLLIN; descriptor_kind[descriptor_count++] = 2; }
-        if (stdin_fd >= 0 && !reason) { descriptors[descriptor_count].fd = stdin_fd; descriptors[descriptor_count].events = POLLOUT; descriptor_kind[descriptor_count++] = 3; }
+        if (stdin_fd >= 0 && !reason && (!exchange || exchange->size)) { descriptors[descriptor_count].fd = stdin_fd; descriptors[descriptor_count].events = POLLOUT; descriptor_kind[descriptor_count++] = 3; }
         if (exec_fd >= 0) { descriptors[descriptor_count].fd = exec_fd; descriptors[descriptor_count].events = POLLIN; descriptor_kind[descriptor_count++] = 4; }
         if (!descriptor_count && child_finished) break;
         {
@@ -437,9 +441,24 @@ cdx_status cdx_execute(const cdx_exec_request *request, cdx_exec_result *result)
         for (nfds_t index = 0; index < descriptor_count; ++index) {
             short events = descriptors[index].revents;
             if (!events) continue;
-            if (descriptor_kind[index] == 1) (void)read_output_fd(&stdout_fd, &result->stdout_bytes, request->output_limit_bytes, &output_total, &output_exceeded);
+            if (descriptor_kind[index] == 1 && exchange) {
+                unsigned char data[16384];
+                ssize_t got = read(stdout_fd, data, sizeof(data));
+                if (got > 0 && stdin_fd >= 0 && (exchange->size || !exchange->receive(exchange, data, (size_t)got)))
+                    close_fd(&stdin_fd);
+                if (got == 0 || (got < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                    close_fd(&stdout_fd);
+                    close_fd(&stdin_fd);
+                }
+            } else if (descriptor_kind[index] == 1) (void)read_output_fd(&stdout_fd, &result->stdout_bytes, request->output_limit_bytes, &output_total, &output_exceeded);
             else if (descriptor_kind[index] == 2) (void)read_output_fd(&stderr_fd, &result->stderr_bytes, request->output_limit_bytes, &output_total, &output_exceeded);
-            else if (descriptor_kind[index] == 3) {
+            else if (descriptor_kind[index] == 3 && exchange) {
+                if (stdin_fd >= 0) {
+                    ssize_t written = write_stdin(stdin_fd, exchange->data, exchange->size);
+                    if (written > 0) { exchange->data += written; exchange->size -= (size_t)written; }
+                    else if (written < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) close_fd(&stdin_fd);
+                }
+            } else if (descriptor_kind[index] == 3) {
                 ssize_t written = write_stdin(stdin_fd, request->stdin_utf8 + input_offset, request->stdin_size - input_offset);
                 if (written > 0) input_offset += (size_t)written;
                 else if (written < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) close_fd(&stdin_fd);

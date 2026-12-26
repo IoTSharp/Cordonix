@@ -298,9 +298,10 @@ build does not change an existing connection.
 | Convert encoding | `workspace_convert_encoding`: `document_id`, current `expected_sha256`, `encoding` | Lossless memory conversion; preview by default. Commit separately. |
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
 | Release a memory document | `workspace_close`: `document_id` | Dirty memory requires a successful commit or explicit `discard:true`. |
-| Probe or execute SSH | `ssh` takes `target`. Execution requires `action=execute` and `script`. | Windows native for pins, jump and PTY. System OpenSSH on Windows/Linux for aliases, Ed25519 and agents. |
-| Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with a pinned and authenticated `target`, remote `path`, absolute `local_path` and `action` | Windows only. Use `recursive:true` for directories. `upload` and `download` require `allow_write:true` and a new destination. `compare` is read-only. |
-| Inspect a remote file or send inline bytes | `sftp` with a pinned and authenticated `target` and remote `path` | Windows only. The default is `stat`. `read` returns hex. `write` takes `data_hex`, `allow_write:true` and an absent path. |
+| Probe or execute SSH | `ssh` takes `target` or a trusted `profile`. Execution requires `action=execute` and `script`. | `backend=auto` selects Windows native for probes, pins, jump or PTY and OpenSSH for aliases and unpinned key files. |
+| Forward a local port | Windows `ssh` with `action=tunnel_create`, a pinned endpoint or trusted OpenSSH identity, `remote_host` and `remote_port` | Use the same MCP session for `tunnel_list`, `tunnel_get`, `tunnel_check` and `tunnel_close`. Bind is loopback only. Verify the application independently. |
+| Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with `target` or `profile`, remote `path`, absolute `local_path` and `action` | Use `recursive=true` for directories on either backend. OpenSSH up to 8 MiB per file and 64 MiB per tree. Windows native up to 256 MiB. Upload and download require `allow_write=true` and a new destination. |
+| Inspect a remote file or send inline bytes | `sftp` with `target` or `profile` and remote `path` | Both backends support `stat`, hex `read` and exclusive `write` with `data_hex` and `allow_write=true`. |
 | Make an HTTP request | `http`: `url` | Windows only. No automatic redirects/cookies/auth; transport success and HTTP status differ. |
 | Exchange TCP/Telnet/MQTT data | `network`: literal IP `host`, `port` | Windows only. Explicit send permission; no application-delivery claim or TLS fallback. |
 | Inspect or use a serial port | `serial`: default `{}` lists ports; other actions need `port` | Windows only. Sending and line configuration are separate opt-ins. |
@@ -350,7 +351,11 @@ The document workflow is `workspace_open` → read/search/status → edit/conver
 `dry_run:false` on edit/convert does not save a file. Commit before a compiler
 or Git reads disk. Close without `discard:true` after a successful commit.
 
-Check the [SSH backend](native-ssh.md) in the connected schema. For existing
+Check the [SSH backend](native-ssh.md) in the connected schema. A named
+profile supplies all connection fields. Use explicit `backend=openssh` for a
+bare IP with the system agent. Check the selected backend and reason. A
+native `proxy=auto` decision affects only the first TCP connection. Native
+loopback stays direct. For 0.10.0 script execution with existing
 OpenSSH identities select `backend=openssh`, `action=execute` and a trusted host
 alias or address. Omit the port and user to inherit configuration. An uncertain
 remote outcome, including client exit 255, requires independent readback.

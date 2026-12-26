@@ -40,6 +40,8 @@ static inline int stopped(ssh_context *context, int pause) {
     return 0;
 }
 
+int cdx_tunnel_start(ssh_context *context);
+void cdx_ssh_cleanup(ssh_context *context);
 int cdx_sftp_validate_paths(const cdx_sftp_options *options);
 int cdx_sftp_transfer(ssh_context *context);
 

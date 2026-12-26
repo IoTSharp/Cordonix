@@ -28,6 +28,10 @@ typedef struct cdx_create_result {
 cdx_create_status cdx_create_file(const cdx_path_char *path, const char *text_utf8,
                                   size_t text_length, cdx_encoding encoding,
                                   cdx_cancel_handle cancellation, cdx_create_result *result);
+/* Caller supplies a normalized absolute path and a monotonic deadline. */
+cdx_create_status cdx_create_publish_until(const cdx_path_char *path, const unsigned char *bytes,
+                                           size_t length, cdx_cancel_handle cancellation,
+                                           cdx_create_result *result, uint64_t deadline);
 const char *cdx_create_status_name(cdx_create_status status);
 
 #endif

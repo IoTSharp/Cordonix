@@ -86,49 +86,213 @@ static void key_type(cdx_json_output *output, const char *type) {
     else cdx_json_raw(output, "null");
 }
 
-static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output, int sftp) {
+static const char *const connection_keys[] = {
+    "target", "bastion", "backend", "route", "proxy", "known_hosts_path", "interaction", NULL
+};
+
+static int permitted_fields(const cdx_json *json, int object, const char *const *fields) {
+    if (object < 0) return 1;
+    if (json->nodes[object].type != CDX_JSON_OBJECT) return 0;
+    for (int i = json->nodes[object].first; i >= 0; i = json->nodes[i].next) {
+        size_t k = 0;
+        for (; fields[k]; ++k) if (!strcmp(fields[k], json->nodes[i].key)) break;
+        if (!fields[k]) return 0;
+    }
+    return 1;
+}
+
+/* Profiles supply a complete connection. Keep operation, script and write consent in the request. */
+static int load_profile(const char *name, const char *path, cdx_json *profiles) {
+    static const char *const peer[] = {"host","port","user","credential","private_key_path","host_key_sha256",NULL};
+    static const char *const prompts[] = {"ready_prompt","selection","selection_prefix","password_prompt",
+        "shell_prompt","su_credential","su_password_prompt","root_prompt",NULL};
+    cdx_document doc = {0};
+    cdx_path_char *file;
+    int entry = -1;
+    if (!*name || strlen(name) > 80u || name[strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")] ||
+        (path && (strlen(path) > 4096u || strpbrk(path, "\r\n|<>$*?()~") || strchr(path, 96) || !cdx_openssh_file(path)))) return -1;
+    file = path ? cdx_ssh_path(path) : cdx_ssh_profiles_path();
+    if (file && cdx_document_open(&doc, file, CDX_ENCODING_AUTO) == CDX_STATUS_OK &&
+        (doc.encoding == CDX_ENCODING_UTF8 || doc.encoding == CDX_ENCODING_UTF8_BOM) && doc.text_length <= 262144u &&
+        cdx_json_parse(profiles, doc.text_utf8, doc.text_length)) {
+        int node = cdx_json_get(profiles, 0, name);
+        if (node >= 0 && permitted_fields(profiles, node, connection_keys) &&
+            permitted_fields(profiles, cdx_json_get(profiles, node, "target"), peer) &&
+            permitted_fields(profiles, cdx_json_get(profiles, node, "bastion"), peer) &&
+            permitted_fields(profiles, cdx_json_get(profiles, node, "interaction"), prompts)) entry = node;
+    }
+    free(file);
+    cdx_document_free(&doc);
+    return entry;
+}
+
+static void tunnel_error(cdx_json_output *out, const char *status, const char *message) {
+    cdx_json_raw(out, "{\"status\":"); key_type(out, status);
+    cdx_json_raw(out, ",\"message\":"); key_type(out, message);
+    cdx_json_raw(out, ",\"remote_outcome\":\"not_run\",\"cleanup_complete\":true}");
+}
+
+#ifdef _WIN32
+static void tunnel_fields(cdx_json_output *out, const cdx_ssh_tunnel_info *info) {
+    cdx_json_raw(out, "\"tunnel_id\":"); key_type(out, info->id);
+    cdx_json_raw(out, ",\"local_host\":\"127.0.0.1\",\"local_port\":"); cdx_json_uint(out, info->local_port);
+    cdx_json_raw(out, ",\"remote_host\":"); key_type(out, info->remote_host);
+    cdx_json_raw(out, ",\"remote_port\":"); cdx_json_uint(out, info->remote_port);
+    cdx_json_raw(out, ",\"active\":"); cdx_json_raw(out, info->active ? "true" : "false");
+    cdx_json_raw(out, ",\"forwarding\":"); cdx_json_raw(out, info->forwarding ? "true" : "false");
+    cdx_json_raw(out, ",\"active_connections\":");
+    if (info->count_known) cdx_json_uint(out, info->active_connections); else cdx_json_raw(out, "null");
+    cdx_json_raw(out, ",\"connections\":");
+    if (info->openssh) cdx_json_raw(out, "null"); else cdx_json_uint(out, info->connections);
+    cdx_json_raw(out, ",\"failures\":");
+    if (info->openssh) cdx_json_raw(out, "null"); else cdx_json_uint(out, info->failures);
+    cdx_json_raw(out, ",\"remaining_ms\":"); cdx_json_uint(out, info->remaining_ms);
+}
+
+static void manage_tunnel(cdx_ssh_session *session, const cdx_json *json, int args, const char *action, cdx_json_output *out) {
+    static const char *const fields[] = {"action", "tunnel_id", NULL};
+    int list = !strcmp(action, "tunnel_list"), close = !strcmp(action, "tunnel_close");
+    int check = !strcmp(action, "tunnel_check"), valid = 1;
+    const char *id = text_field(json, args, "tunnel_id", NULL, &valid);
+    size_t count = 0;
+    if (!valid || !permitted_fields(json, args, fields) || (!list && !close && !check && strcmp(action, "tunnel_get")) ||
+        (list ? id != NULL : (!id || strlen(id) != 32u || strspn(id, "0123456789abcdef") != 32u))) {
+        tunnel_error(out, "validation_error", "List takes no ID. Get, check and close require a session tunnel_id");
+        return;
+    }
+    if (list) cdx_json_raw(out, "{\"status\":\"completed\",\"tunnels\":[");
+    for (size_t i = 0; i < CDX_SSH_MAX_TUNNELS; ++i) {
+        cdx_ssh_tunnel_info info;
+        if (!session->slots[i]) continue;
+        cdx_ssh_tunnel_inspect(session->slots[i], &info);
+        if (list) {
+            if (count++) cdx_json_raw(out, ",");
+            cdx_json_raw(out, "{\"backend\":"); key_type(out, info.openssh ? "openssh" : "native");
+            cdx_json_raw(out, ","); tunnel_fields(out, &info); cdx_json_raw(out, "}");
+        } else if (!strcmp(info.id, id)) {
+            int clean = 1;
+            if (close) {
+                clean = cdx_ssh_tunnel_close(&session->slots[i]);
+                info.active = info.forwarding = 0;
+                info.active_connections = 0;
+                info.remaining_ms = 0;
+            }
+            cdx_json_raw(out, "{\"status\":");
+            key_type(out, !clean ? "cleanup_error" : check && !info.active ? "inactive" : "completed");
+            cdx_json_raw(out, ",\"backend\":"); key_type(out, info.openssh ? "openssh" : "native");
+            if (close) cdx_json_raw(out, clean ? ",\"cleanup_complete\":true" : ",\"cleanup_complete\":false");
+            cdx_json_raw(out, ","); tunnel_fields(out, &info); cdx_json_raw(out, "}");
+            return;
+        }
+    }
+    if (list) cdx_json_raw(out, "]}");
+    else tunnel_error(out, "not_found", "No such tunnel in this MCP session");
+}
+
+static cdx_ssh_tunnel **available_slot(cdx_ssh_session *session) {
+    for (size_t i = 0; i < CDX_SSH_MAX_TUNNELS; ++i) {
+        cdx_ssh_tunnel_info info;
+        if (session->slots[i]) {
+            cdx_ssh_tunnel_inspect(session->slots[i], &info);
+            if (info.active || !cdx_ssh_tunnel_close(&session->slots[i])) continue;
+        }
+        return &session->slots[i];
+    }
+    return NULL;
+}
+#endif
+
+static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output,
+                     int sftp, cdx_ssh_session *session) {
+#ifdef _WIN32
+    cdx_ssh_tunnel **slot = NULL;
+    cdx_ssh_forward forward = {0};
+#else
+    (void)session;
+#endif
     cdx_ssh_request request;
     cdx_ssh_result result;
     cdx_sftp_options transfer;
     unsigned char *payload = NULL;
     cdx_json_output streams;
-    const char *encoding;
+    const char *encoding, *selected, *reason, *profile, *profiles_path;
+    cdx_json profiles = {0};
+    const cdx_json *source = json;
+    int connection = arguments;
     cdx_encoding decoder = CDX_ENCODING_UTF8;
     int valid = 1, decoded = 1, object, node, openssh;
     memset(&request, 0, sizeof(request)); memset(&result, 0, sizeof(result));
     memset(&transfer, 0, sizeof(transfer));
     request.action = sftp ? "sftp" : text_field(json, arguments, "action", "probe", &valid);
-    request.backend = text_field(json, arguments, "backend", "native", &valid);
-    openssh = !strcmp(request.backend, "openssh");
-    request.known_hosts_path = text_field(json, arguments, "known_hosts_path", NULL, &valid);
-    request.route = text_field(json, arguments, "route", "direct", &valid);
+    if (!strncmp(request.action, "tunnel_", 7)) {
+#ifdef _WIN32
+        static const char *const create_fields[] = {"action", "target", "bastion", "backend", "proxy", "route", "known_hosts_path",
+            "profile", "profiles_path", "remote_host", "remote_port", "local_port", "ttl_ms", "timeout_ms", NULL};
+        if (!session) { tunnel_error(output, "not_supported", "Tunnels require a persistent MCP connection"); return; }
+        if (strcmp(request.action, "tunnel_create")) {
+            manage_tunnel(session, json, arguments, request.action, output);
+            return;
+        }
+        forward.local_port = number_field(json, arguments, "local_port", 0, 65535u, &valid);
+        forward.remote_host = text_field(json, arguments, "remote_host", "", &valid);
+        forward.remote_port = number_field(json, arguments, "remote_port", 0, 65535u, &valid);
+        forward.ttl_ms = number_field(json, arguments, "ttl_ms", 300000u, 1800000u, &valid);
+        if (!valid || !permitted_fields(json, arguments, create_fields) || !*forward.remote_host ||
+            !forward.remote_port || forward.ttl_ms < 1000u) {
+            tunnel_error(output, "validation_error", "Use remote_host, remote_port and optional local_port and ttl_ms");
+            return;
+        }
+        slot = available_slot(session);
+        if (!slot) { tunnel_error(output, "resource_limit", "Close a tunnel before creating another"); return; }
+        request.forward = &forward;
+#else
+        tunnel_error(output, "not_supported", "SSH tunnels currently require Windows and MCP");
+        return;
+#endif
+    } else if (cdx_json_get(json, arguments, "tunnel_id") >= 0 || cdx_json_get(json, arguments, "remote_host") >= 0 ||
+               cdx_json_get(json, arguments, "remote_port") >= 0 || cdx_json_get(json, arguments, "local_port") >= 0 ||
+               cdx_json_get(json, arguments, "ttl_ms") >= 0) valid = 0;
+    profile = text_field(json, arguments, "profile", NULL, &valid);
+    profiles_path = text_field(json, arguments, "profiles_path", NULL, &valid);
+    if (profile) {
+        for (size_t i = 0; connection_keys[i]; ++i)
+            if (cdx_json_get(json, arguments, connection_keys[i]) >= 0) valid = 0;
+        source = &profiles;
+        connection = valid ? load_profile(profile, profiles_path, &profiles) : -1;
+        if (connection < 0) valid = 0;
+    } else if (profiles_path) valid = 0;
+    request.backend = text_field(source, connection, "backend", "auto", &valid);
+    request.known_hosts_path = text_field(source, connection, "known_hosts_path", NULL, &valid);
+    request.route = text_field(source, connection, "route", "direct", &valid);
     request.script = text_field(json, arguments, "script", "", &valid);
     request.timeout_ms = number_field(json, arguments, "timeout_ms", 30000u, 300000u, &valid);
     request.output_limit_bytes = number_field(json, arguments, "output_limit_bytes", 65536u, CDX_SSH_MAX_OUTPUT, &valid);
     request.cancellation = cancellation;
-    request.proxy = text_field(json, arguments, "proxy", "auto", &valid);
-    endpoint(json, arguments, "target", &request.target, 1, &valid);
-    endpoint(json, arguments, "bastion", &request.bastion, strcmp(request.route, "direct") != 0, &valid);
+    request.proxy = text_field(source, connection, "proxy", "auto", &valid);
+    endpoint(source, connection, "target", &request.target, 1, &valid);
+    endpoint(source, connection, "bastion", &request.bastion, strcmp(request.route, "direct") != 0, &valid);
+    selected = cdx_ssh_select_backend(&request, &reason);
+    openssh = !strcmp(selected, "openssh");
     if (openssh) {
-        object = cdx_json_get(json, arguments, "target");
+        object = cdx_json_get(source, connection, "target");
         /* Leave omitted fields to OpenSSH, including a Host alias's nonstandard port. */
-        if (cdx_json_get(json, object, "port") < 0) request.target.port = 0;
-        if (cdx_json_get(json, arguments, "bastion") >= 0 || cdx_json_get(json, arguments, "interaction") >= 0 ||
-            cdx_json_get(json, object, "credential") >= 0 || cdx_json_get(json, object, "host_key_sha256") >= 0 ||
-            (cdx_json_get(json, object, "user") >= 0 && !*request.target.user) ||
-            (cdx_json_get(json, object, "private_key_path") >= 0 && !*request.target.private_key_path)) valid = 0;
+        if (cdx_json_get(source, object, "port") < 0) request.target.port = 0;
+        if (cdx_json_get(source, connection, "bastion") >= 0 || cdx_json_get(source, connection, "interaction") >= 0 ||
+            cdx_json_get(source, object, "credential") >= 0 || cdx_json_get(source, object, "host_key_sha256") >= 0 ||
+            (cdx_json_get(source, object, "user") >= 0 && !*request.target.user) ||
+            (cdx_json_get(source, object, "private_key_path") >= 0 && !*request.target.private_key_path)) valid = 0;
     }
     request.require_root = boolean_field(json, arguments, "require_root", &valid);
-    object = cdx_json_get(json, arguments, "interaction");
-    if (object >= 0 && json->nodes[object].type != CDX_JSON_OBJECT) valid = 0;
-    request.interaction.ready_prompt = text_field(json, object, "ready_prompt", "", &valid);
-    request.interaction.selection = text_field(json, object, "selection", "", &valid);
-    request.interaction.selection_prefix = text_field(json, object, "selection_prefix", "", &valid);
-    request.interaction.password_prompt = text_field(json, object, "password_prompt", "Password:", &valid);
-    request.interaction.shell_prompt = text_field(json, object, "shell_prompt", "", &valid);
-    request.interaction.su_credential = text_field(json, object, "su_credential", "", &valid);
-    request.interaction.su_password_prompt = text_field(json, object, "su_password_prompt", "Password:", &valid);
-    request.interaction.root_prompt = text_field(json, object, "root_prompt", "", &valid);
+    object = cdx_json_get(source, connection, "interaction");
+    if (object >= 0 && source->nodes[object].type != CDX_JSON_OBJECT) valid = 0;
+    request.interaction.ready_prompt = text_field(source, object, "ready_prompt", "", &valid);
+    request.interaction.selection = text_field(source, object, "selection", "", &valid);
+    request.interaction.selection_prefix = text_field(source, object, "selection_prefix", "", &valid);
+    request.interaction.password_prompt = text_field(source, object, "password_prompt", "Password:", &valid);
+    request.interaction.shell_prompt = text_field(source, object, "shell_prompt", "", &valid);
+    request.interaction.su_credential = text_field(source, object, "su_credential", "", &valid);
+    request.interaction.su_password_prompt = text_field(source, object, "su_password_prompt", "Password:", &valid);
+    request.interaction.root_prompt = text_field(source, object, "root_prompt", "", &valid);
     encoding = text_field(json, arguments, "output_encoding", "utf-8", &valid);
     if (!strcmp(encoding, "cp936") || !strcmp(encoding, "gbk")) decoder = CDX_ENCODING_CP936;
     else if (strcmp(encoding, "utf-8")) valid = 0;
@@ -180,7 +344,9 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     if (valid) cdx_ssh_execute(&request, &result);
     else {
         result.status = "validation_error"; result.stage = "validation";
-        result.message = transfer.local_path ?
+        result.message = profile && connection < 0 ?
+            "Use one valid named profile from a trusted UTF-8 profile file, without connection overrides" :
+            transfer.local_path ?
             "Use path and local_path without data_hex, offset or read_bytes. Upload and download require allow_write=true." :
             sftp ? "Invalid SFTP fields. Only upload, download and compare accept local_path and recursive." :
             openssh ? "Use an OpenSSH host, optional user, port and identity file. Omit native pins, credentials, passwords and bastion fields." :
@@ -191,11 +357,30 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_raw(&streams, ",\"stdout\":"); encoded_output(&streams, result.stdout_data, sftp ? 0 : result.stdout_size, decoder, &decoded);
     cdx_json_raw(&streams, ",\"stderr\":"); encoded_output(&streams, result.stderr_data, result.stderr_size, decoder, &decoded);
     cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, decoded ? result.status : "encoding_error", strlen(decoded ? result.status : "encoding_error"));
+#ifdef _WIN32
+    if (slot && result.tunnel) {
+        cdx_ssh_tunnel_info info;
+        *slot = result.tunnel;
+        cdx_ssh_tunnel_inspect(*slot, &info);
+        cdx_json_raw(output, ","); tunnel_fields(output, &info);
+    }
+#endif
     cdx_json_raw(output, ",\"transport_status\":"); cdx_json_quote(output, result.status, strlen(result.status));
     cdx_json_raw(output, ",\"stage\":"); cdx_json_quote(output, result.stage, strlen(result.stage));
     cdx_json_raw(output, ",\"message\":"); cdx_json_quote(output, result.message, strlen(result.message));
     cdx_json_raw(output, ",\"route\":"); cdx_json_quote(output, request.route, strlen(request.route));
-    cdx_json_raw(output, ",\"backend\":"); cdx_json_quote(output, request.backend, strlen(request.backend));
+    cdx_json_raw(output, ",\"backend\":"); key_type(output, selected);
+    cdx_json_raw(output, ",\"backend_requested\":"); key_type(output, request.backend);
+    cdx_json_raw(output, ",\"backend_reason\":"); key_type(output, reason);
+    cdx_json_raw(output, ",\"error_kind\":"); key_type(output, result.error_kind);
+    cdx_json_raw(output, ",\"handshake_ms\":"); cdx_json_uint(output, result.handshake_ms);
+    cdx_json_raw(output, ",\"handshake_calls\":"); cdx_json_uint(output, result.handshake_calls);
+    cdx_json_raw(output, ",\"kex_method\":"); key_type(output, *result.kex_method ? result.kex_method : NULL);
+    cdx_json_raw(output, ",\"host_key_method\":"); key_type(output, *result.host_key_method ? result.host_key_method : NULL);
+    cdx_json_raw(output, ",\"libssh2_error\":");
+    if (result.libssh2_error) {
+        cdx_json_raw(output, "-"); cdx_json_uint(output, (unsigned int)-result.libssh2_error);
+    } else cdx_json_raw(output, "null");
     cdx_json_raw(output, ",\"host_key_type\":"); key_type(output, result.host_key_type);
     cdx_json_raw(output, ",\"bastion_host_key_type\":"); key_type(output, result.bastion_host_key_type);
     cdx_json_raw(output, ",\"target_authenticated\":");
@@ -226,6 +411,9 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_quote(output, result.proxy.status ? result.proxy.status : "not_run", strlen(result.proxy.status ? result.proxy.status : "not_run"));
     cdx_json_raw(output, ",\"selected_proxy\":"); cdx_json_quote(output, result.proxy.selected_proxy, strlen(result.proxy.selected_proxy));
     cdx_json_raw(output, ",\"direct_attempted\":"); cdx_json_raw(output, result.proxy.direct_attempted ? "true" : "false");
+    cdx_json_raw(output, ",\"private_first_hop\":"); cdx_json_raw(output, result.private_first_hop ? "true" : "false");
+    cdx_json_raw(output, ",\"direct_budget_ms\":"); cdx_json_uint(output, result.direct_budget_ms);
+    cdx_json_raw(output, ",\"fallback_budget_ms\":"); cdx_json_uint(output, result.proxy_budget_ms);
     cdx_json_raw(output, ",\"direct_error\":"); cdx_json_uint(output, result.proxy.direct_error);
     cdx_json_raw(output, ",\"native_error\":"); cdx_json_uint(output, result.proxy.native_error);
     cdx_json_raw(output, ",\"probed_ports\":[");
@@ -257,38 +445,64 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
         cdx_json_raw(output, ",\"stderr_base64\":"); raw_base64(output, result.stderr_data, result.stderr_size);
     }
     cdx_json_raw(output, "}"); cdx_json_output_free(&streams); cdx_ssh_result_free(&result);
+    cdx_json_free(&profiles);
     if (payload) { memset(payload, 0, transfer.data_size); free(payload); }
 }
 
+void cdx_ssh_session_call(cdx_ssh_session *session, const cdx_json *json, int arguments,
+                          cdx_cancel_handle cancellation, cdx_json_output *output) {
+    ssh_call(json, arguments, cancellation, output, 0, session);
+}
+
 void cdx_ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
-    ssh_call(json, arguments, cancellation, output, 0);
+    ssh_call(json, arguments, cancellation, output, 0, NULL);
 }
 void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
-    ssh_call(json, arguments, cancellation, output, 1);
+    ssh_call(json, arguments, cancellation, output, 1, NULL);
 }
 
 const char *cdx_sftp_tool_schema(void) {
-    return "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\",\"description\":\"Native SFTP over direct or SSH jump. Upload or download with byte verification, or compare read-only. Use local_path and path, plus recursive=true for directories. Up to 256 MiB, 4096 entries and 32 levels. Check matches (null if inconclusive) and difference_path. Writes require allow_write=true and a new destination. No retry on uncertain writes. Windows only, Linux returns not_supported.\","
-        "\"inputSchema\":{\"type\":\"object\",\"required\":[\"target\",\"path\"],\"properties\":{"
-        "\"proxy\":{\"type\":\"string\",\"default\":\"auto\",\"description\":\"auto probes local 7890/1080 only after direct network connect fails; direct bypasses; explicit http://127.0.0.1:port or socks5://127.0.0.1:port selects one proxy. No retry after application dispatch.\"},"
-        "\"action\":{\"type\":\"string\",\"enum\":[\"stat\",\"read\",\"write\",\"upload\",\"download\",\"compare\"],\"default\":\"stat\",\"description\":\"stat reads attributes, read returns data_hex, write creates from hex. Other actions use whole paths.\"},"
-        "\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\",\"description\":\"direct target or jump through authenticated bastion.\"},"
-        "\"target\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Target endpoint with verified host key and credential or key file.\"},"
-        "\"bastion\":{\"$ref\":\"#/$defs/endpoint\",\"description\":\"Required for jump; independently pinned and authenticated.\"},"
-        "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096,\"description\":\"Exact remote file or directory path. Relative paths use server context.\"},"
-        "\"local_path\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Absolute local path for upload, download or compare only.\",\"maxLength\":32760},"
-        "\"recursive\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Required true for directories on upload, download or compare.\"},"
-        "\"data_hex\":{\"type\":\"string\",\"maxLength\":131072,\"description\":\"Write bytes as even-length hex; empty creates an empty file.\"},"
-        "\"allow_write\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Required true for write, upload or download. No overwrite or merge.\"},"
-        "\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":9007199254740991,\"description\":\"Zero-based remote byte offset; default 0.\",\"default\":0},"
-        "\"read_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Read byte cap; default output_limit_bytes, cannot exceed it.\"},"
-        "\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000,\"description\":\"Whole SFTP deadline in milliseconds; default 30000.\",\"default\":30000},"
-        "\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"description\":\"Inline reads only. Separate limits for file transfers.\",\"default\":65536}},"
-        "\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\",\"host_key_sha256\"],\"properties\":{\"host\":{\"type\":\"string\",\"description\":\"Literal IPv4/IPv6 address; DNS names are not accepted.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535,\"description\":\"SSH TCP port; default 22.\",\"default\":22},\"user\":{\"type\":\"string\",\"description\":\"Login user; overrides credential username, required with a key.\"},\"credential\":{\"type\":\"string\",\"description\":\"Windows Generic credential alias; excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\",\"description\":\"Absolute local unencrypted supported key file; excludes credential.\"},\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\",\"description\":\"Independently verified 64-hex SHA256 host-key pin; required.\"}}}},"
-        "\"allOf\":[{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"compare\"]}}},"
-        "\"then\":{\"required\":[\"local_path\"],\"not\":{\"anyOf\":[{\"required\":[\"data_hex\"]},{\"required\":[\"offset\"]},{\"required\":[\"read_bytes\"]}]}},"
-        "\"else\":{\"not\":{\"anyOf\":[{\"required\":[\"local_path\"]},{\"required\":[\"recursive\"]}]}}},"
-        "{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"write\"]}}},"
-        "\"then\":{\"required\":[\"allow_write\"],\"properties\":{\"allow_write\":{\"const\":true}}}}]},"
-        "\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}";
+    return
+        "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\""
+        ",\"description\":\"SFTP inline bytes, files and recursive trees. Windows native supports jump and 256 MiB. OpenSSH supports 8 MiB per file, 64 MiB per tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
+        ",\"inputSchema\":{\"type\":\"object\",\"required\":[\"path\"],\"properties\":{\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
+        ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
+        ",\"action\":{\"type\":\"string\",\"enum\":[\"stat\",\"read\",\"write\",\"upload\",\"download\",\"compare\"],\"default\":\"stat\""
+        ",\"description\":\"stat reads attributes, read returns data_hex, write creates from hex. Other actions use whole paths.\"}"
+        ",\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\""
+        ",\"description\":\"direct target or jump through authenticated bastion.\"},\"target\":{\"$ref\":\"#/$defs/endpoint\""
+        ",\"description\":\"Supply a target or named profile. Native requires a verified pin.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\""
+        ",\"description\":\"Required for jump; independently pinned and authenticated.\"},\"path\":{\"type\":\"string\",\"minLength\":1"
+        ",\"maxLength\":4096,\"description\":\"Exact remote file or directory path. Relative paths use server context.\"}"
+        ",\"local_path\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Absolute local path for upload, download or compare only.\""
+        ",\"maxLength\":32760},\"recursive\":{\"type\":\"boolean\",\"default\":false"
+        ",\"description\":\"Required true for directories on upload, download or compare.\"},\"data_hex\":{\"type\":\"string\",\"maxLength\":131072"
+        ",\"description\":\"Write bytes as even-length hex; empty creates an empty file.\"},\"allow_write\":{\"type\":\"boolean\",\"default\":false"
+        ",\"description\":\"Required true for write, upload or download. No overwrite or merge.\"},\"offset\":{\"type\":\"integer\",\"minimum\":0"
+        ",\"maximum\":9007199254740991,\"description\":\"Zero-based remote byte offset; default 0.\",\"default\":0},\"read_bytes\":{\"type\":\"integer\""
+        ",\"minimum\":1,\"maximum\":262144,\"description\":\"Read byte cap; default output_limit_bytes, cannot exceed it.\"}"
+        ",\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000,\"description\":\"Whole SFTP deadline in milliseconds; default 30000.\""
+        ",\"default\":30000},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144"
+        ",\"description\":\"Inline reads only. Separate limits for file transfers.\",\"default\":65536},\"profile\":{\"type\":\"string\",\"maxLength\":80"
+        ",\"pattern\":\"^[A-Za-z0-9_.-]+$\""
+        ",\"description\":\"Named connection from the user's .cordonix/ssh-profiles.json. Omit all connection overrides.\"}"
+        ",\"profiles_path\":{\"type\":\"string\",\"description\":\"Optional trusted absolute UTF-8 profile file. Requires profile.\"}"
+        ",\"backend\":{\"type\":\"string\",\"enum\":[\"auto\",\"native\",\"openssh\"],\"default\":\"auto\""
+        ",\"description\":\"Auto selects once using trust and route. OpenSSH uses strict known_hosts and trusted config.\"}"
+        ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"OpenSSH only. Optional absolute existing known_hosts file.\"}}"
+        ",\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\"],\"properties\":{\"host\":{\"type\":\"string\""
+        ",\"description\":\"IP, or trusted alias/DNS for OpenSSH.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
+        ",\"description\":\"Native default 22. OpenSSH inherits config.\"},\"user\":{\"type\":\"string\""
+        ",\"description\":\"Required with a native key. OpenSSH inherits config.\"},\"credential\":{\"type\":\"string\""
+        ",\"description\":\"Native Windows Generic alias, excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\""
+        ",\"description\":\"Absolute key file. Native needs supported unencrypted key. Omit for OpenSSH defaults.\"}"
+        ",\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\""
+        ",\"description\":\"Verified native 64-hex pin. Omit for initial probe, interactive target or OpenSSH.\"}}}}"
+        ",\"allOf\":[{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"compare\"]}}}"
+        ",\"then\":{\"required\":[\"local_path\"]"
+        ",\"not\":{\"anyOf\":[{\"required\":[\"data_hex\"]},{\"required\":[\"offset\"]},{\"required\":[\"read_bytes\"]}]}}"
+        ",\"else\":{\"not\":{\"anyOf\":[{\"required\":[\"local_path\"]},{\"required\":[\"recursive\"]}]}}},{\"if\":{\"required\":[\"action\"]"
+        ",\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"write\"]}}},\"then\":{\"required\":[\"allow_write\"]"
+        ",\"properties\":{\"allow_write\":{\"const\":true}}}}]},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true"
+        ",\"idempotentHint\":false}}";
 }

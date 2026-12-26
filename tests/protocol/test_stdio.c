@@ -5,7 +5,9 @@
 #include "cdx/json.h"
 #include "../../src/cdx-cli/request_queue.h"
 #ifdef _WIN32
+#include <winsock2.h>
 #include <windows.h>
+#include "cdx/proxy.h"
 #else
 #include <errno.h>
 #include <dirent.h>
@@ -745,6 +747,8 @@ static int sftp_schema(const cdx_json *json, int schema) {
     int values = cdx_json_get(json, action, "enum"), node;
     size_t i, count = sizeof(actions) / sizeof(actions[0]);
     if (!string_is(json, action, "default", "stat") ||
+        !string_is(json, cdx_json_get(json, fields, "backend"), "default", "auto") ||
+        !string_is(json, cdx_json_get(json, fields, "profile"), "type", "string") ||
         !string_is(json, cdx_json_get(json, fields, "local_path"), "type", "string") ||
         !string_is(json, cdx_json_get(json, fields, "recursive"), "type", "boolean") ||
         values < 0 || json->nodes[values].type != CDX_JSON_ARRAY) return 0;
@@ -3317,6 +3321,25 @@ static int advertised_tools_match(const cdx_json *info, const cdx_json *list, in
     return count == limit && (pilot || item < 0);
 }
 
+#ifdef _WIN32
+static void ssh_budget_cases(int pilot) {
+    static const struct { const char *host; unsigned int ms, direct, fallback; int local; } cases[] = {
+        {"10.5.0.1", 30000, 5000, 1500, 1}, {"172.16.0.1", 3000, 2000, 1500, 1},
+        {"172.32.0.1", 3000, 750, 1500, 0}, {"192.168.1.1", 600, 400, 300, 1},
+        {"192.0.2.1", 30000, 1000, 8000, 0}, {"fd00::1", 900, 600, 450, 1},
+        {"::ffff:10.0.0.1", 30000, 5000, 1500, 1}, {"fe80::1", 900, 600, 450, 1},
+        {"::1", 30000, 30000, 0, 1}, {"127.2.3.4", 5000, 5000, 0, 1}
+    };
+    size_t n = pilot ? 1u : sizeof(cases) / sizeof(cases[0]), i;
+    for (i = 0; i < n && GetTickCount64() < deadline; ++i) {
+        cdx_proxy_ssh_budget plan = cdx_proxy_plan_ssh(cases[i].host, cases[i].ms);
+        if (plan.direct_ms != cases[i].direct || plan.fallback_ms != cases[i].fallback ||
+            plan.private_hop != cases[i].local) break;
+    }
+    record("SSH direct and fallback budgets for private, public and loopback first hops", i == n);
+}
+#endif
+
 static int wire_suite(const char *program, const char *fixture, int pilot) {
     wire_client client;
     cdx_json response, data;
@@ -3329,6 +3352,9 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     static const char nul_frame[] = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\0ignored\n";
     static const char cancel[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":11}}\n";
     deadline = GetTickCount64() + 60000;
+#ifdef _WIN32
+    ssh_budget_cases(pilot);
+#endif
 #ifdef _WIN32
     wchar_t git_path[32768];
     char git[32768] = "";
@@ -3392,9 +3418,13 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
                 int choices = cdx_json_get(&response, backend, "enum");
                 int first = choices < 0 ? -1 : response.nodes[choices].first;
                 int second = first < 0 ? -1 : response.nodes[first].next;
-                ssh_fields = string_is(&response, backend, "default", "native") && second >= 0 &&
-                    response.nodes[first].type == CDX_JSON_STRING && !strcmp(response.nodes[first].string, "native") &&
-                    response.nodes[second].type == CDX_JSON_STRING && !strcmp(response.nodes[second].string, "openssh") &&
+                int third = second < 0 ? -1 : response.nodes[second].next;
+                ssh_fields = string_is(&response, backend, "default", "auto") && third >= 0 &&
+                    response.nodes[first].type == CDX_JSON_STRING && !strcmp(response.nodes[first].string, "auto") &&
+                    response.nodes[second].type == CDX_JSON_STRING && !strcmp(response.nodes[second].string, "native") &&
+                    response.nodes[third].type == CDX_JSON_STRING && !strcmp(response.nodes[third].string, "openssh") &&
+                    string_is(&response, cdx_json_get(&response, properties, "profile"), "type", "string") &&
+                    string_is(&response, cdx_json_get(&response, properties, "tunnel_id"), "type", "string") &&
                     string_is(&response, cdx_json_get(&response, properties, "known_hosts_path"), "type", "string");
             }
             if (string_is(&response, tool, "name", "stat")) stat_title = title >= 0;
@@ -3410,7 +3440,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             record("MCP read_files description gives item and byte limits", read_help);
             record("MCP search_text description points to stat for path checks", search_help);
             record("MCP SFTP advertises file and directory transfer and comparison alongside inline actions", sftp_fields);
-            record("MCP SSH advertises optional system OpenSSH and keeps native as default", ssh_fields);
+            record("MCP SSH advertises automatic backend selection, profiles and tunnels", ssh_fields);
         }
     }
     cdx_json_free(&response);
@@ -3575,9 +3605,35 @@ static void ssh_cases(wire_client *client) {
     record("Native SSH never ignores requested OpenSSH trust file", valid && string_is(&data, 0, "backend", "native") &&
         string_is(&data, 0, "status", "validation_error"));
     cdx_json_free(&data);
-    valid = tool_call(client, "sftp", "{\"backend\":\"openssh\",\"target\":{\"host\":\"127.0.0.1\"},\"path\":\"/file\"}", 1926, &data);
-    record("OpenSSH backend is not an implicit SFTP transport", valid && string_is(&data, 0, "status", "validation_error"));
+    valid = tool_call(client, "sftp", "{\"target\":{\"host\":\"trusted-alias\"},\"path\":\"/file\",\"known_hosts_path\":\"relative\"}", 1926, &data);
+    record("OpenSSH SFTP auto selection validates trust before connecting", valid && string_is(&data, 0, "backend", "openssh") &&
+        string_is(&data, 0, "status", "validation_error") && string_is(&data, 0, "remote_outcome", "not_run"));
     cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"trusted-alias\"},\"action\":\"execute\"}", 1927, &data);
+    record("Alias chooses OpenSSH before script validation", valid && string_is(&data, 0, "backend_reason", "host_alias") &&
+        string_is(&data, 0, "backend", "openssh") && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\",\"credential\":\"unused\"},"
+        "\"action\":\"execute\",\"known_hosts_path\":\"x\",\"script\":\"id\\n\"}", 1928, &data);
+    record("Credential identity never falls back to OpenSSH trust", valid && string_is(&data, 0, "backend", "native") &&
+        string_is(&data, 0, "backend_reason", "credential_alias") && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"profile\":\"lab\",\"target\":{\"host\":\"127.0.0.1\"}}", 1929, &data);
+    record("A profile cannot be redirected to a different target", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+#ifdef _WIN32
+    valid = tool_call(client, "ssh", "{\"action\":\"tunnel_list\"}", 1970, &data);
+    record("No listener in a new MCP session", valid && string_is(&data, 0, "status", "completed") &&
+        cdx_json_get(&data, 0, "tunnels") >= 0 && data.nodes[cdx_json_get(&data, 0, "tunnels")].first < 0);
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"action\":\"tunnel_create\",\"local_host\":\"0.0.0.0\","
+        "\"remote_host\":\"127.0.0.1\",\"remote_port\":22,\"target\":{\"host\":\"127.0.0.1\"}}", 1971, &data);
+    record("Tunnel never accepts a caller-supplied bind address", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"action\":\"tunnel_close\",\"tunnel_id\":\"00000000000000000000000000000000\"}", 1972, &data);
+    record("No closing someone else's tunnel", valid && string_is(&data, 0, "status", "not_found"));
+    cdx_json_free(&data);
+#endif
 #ifndef _WIN32
     valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\"}}", 1922, &data);
     record("MCP native SSH Linux platform boundary is explicit", valid && string_is(&data, 0, "status", "not_supported") && string_is(&data, 0, "remote_outcome", "not_run"));
@@ -3668,8 +3724,8 @@ int main(int argc, char **argv) {
 #else
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--sftp-loopback"))
         return sftp_loopback(argv[2], argv[3], argc == 5 && !strcmp(argv[4], "--pilot"));
-    if ((argc == 6 || argc == 7) && !strcmp(argv[1], "--ssh-loopback"))
-        return ssh_loopback(argv[2], argv[3], argv[4], argv[5], argc == 7 && !strcmp(argv[6], "--pilot"));
+    if ((argc == 7 || argc == 8) && !strcmp(argv[1], "--ssh-loopback"))
+        return ssh_loopback(argv[2], argv[3], argv[4], argv[5], argv[6], argc == 8 && !strcmp(argv[7], "--pilot"));
     if (GetEnvironmentVariableW(L"CDX_TEST_ARGV_ONLY", NULL, 0)) {
 #endif
         int i;
