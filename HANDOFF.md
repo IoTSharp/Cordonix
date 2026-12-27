@@ -17,40 +17,65 @@ multiplexes up to eight clients per listener. OpenSSH runs as a foreground
 child in a Job Object. The Windows IP Helper API checks listener ownership.
 Verify application traffic separately from `tunnel_check`.
 
+Windows MCP can retain one verified native transport across requests.
+Pass `reuse_ms` (1000–300000) on each `ssh` execute or `sftp` call.
+The session reloads the profile and identity and checks the route, proxy
+policy, host keys and users on both hops. Only a direct first TCP hop
+qualifies. Each request gets a fresh channel. Check `connection_reused`,
+`connection_retained` and `remote_outcome`. See [reuse rules](docs/native-ssh.md#reuse-a-verified-connection).
+A fresh local `build/bin/cdx.exe --mcp` advertised 41 tools with
+`reuse_ms` on both tools. The connected 0.10.0 lacks that option.
+
 Run the SFTP driver with `--openssh` for the system client and without it
-for native transfers. Both exercise nested Unicode and empty directories,
-content verification, no overwrite, invalid names and name collisions.
-OpenSSH permits 8 MiB per file and 64 MiB per directory tree.
+for native transfers. OpenSSH streams up to 64 MiB per file or tree with
+one 32 KiB block per request. The driver verifies 12,582,915 bytes, including
+a recursive transfer, refusal to overwrite, a changed last byte in the
+second pass, cancellation after a block, cleanup and rejection at 64 MiB + 1.
+Peak per-process memory in the Windows job around the three successful
+file operations was 3,891,200 bytes before and after on the regular build
+and 76,668,928 to 79,482,880 bytes on ASan. These are local observations.
+The compile-time 300 KiB bound covers the stream structure only.
 
-Keep the native handshake stage and numeric error when diagnosing fixture
-failures. Local runs encountered a timeout before dispatch and intermittent
-handshake failures, including libssh2 -8. In the bundled libssh2 1.11.1,
-`kex.c` wraps an exchange failure as -8 and `session.c` replaces the error
-text. Record `kex_method`, `host_key_method`, `handshake_calls` and
-`handshake_ms` with `stage` and `libssh2_error`. Direct socket readiness
-now replaces the fixed sleep on handshake waits. Three regular 64-probe runs
-and one ASan run passed (256 independent probes in total). The underlying
-intermittent failure remains unconfirmed. No application operation is replayed.
+The intermittent native libssh2 -8 was reproduced and fixed. WinCNG
+returned a fixed-width ECDH secret and the C11 bignum retained leading-zero
+bytes in its length. The bit count already ignored those bytes. SSH mpint K
+could therefore carry an incorrect length, which changed the client exchange
+hash and caused STATUS_INVALID_SIGNATURE while verifying the RSA
+rsa-sha2-512 host signature. src/cdx-core/ssh_wincng.c now normalizes the
+secret width before libssh2 constructs the exchange hash. The vendored
+libssh2 source remains unchanged.
 
-Windows verification for the development tree passed `eng/test.cmd` with
-367/367 MCP checks and the independent 13-check tool-profile suite. Regular
-and ASan clients passed 28 native SSH, 27 SSH driver, 35 OpenSSH SFTP,
-28 native SFTP path, 11 native inline and 6 proxy checks. Eight affected C
-sources passed MSVC static analysis. Linux execution, installed runtime
-adoption and external servers were outside these local results.
+### Local Windows results
+
+- `eng/test.cmd` passed with 370/370 MCP checks. The separate
+  `tests/protocol/tool_profile_stdio.py` gate passed 13/13.
+- Regular and ASan clients passed the standard loopback suites. Counts
+  were 28 native SSH, 39 SSH driver, 43 OpenSSH SFTP, 30 native SFTP path,
+  11 native inline and 6 proxy checks. The peer observed one authentication
+  with channels 0 and 1. The disconnect fixture executed its append once,
+  returned an unknown outcome and left no reusable connection.
+- MSVC static analysis passed on nine SSH, SFTP and schema sources. Broader
+  analysis flagged unchanged execution cleanup in `operations.c` (C6001)
+  and CLI input handling in `run_file.h` (C6011).
+- Linux gates, installed-client adoption and business servers remain
+  unverified. Keep the normal Windows gate separate from the optional
+  loopback clients and handshake sample.
+- The fixed regular build completed 512 independent native handshake probes
+  with 512/512 success. The Paramiko fixture recorded the same exchange hash
+  as the client on every probe. The corrected driver also bounds failed
+  handshake fixture lifetime and listener capacity for this stress run.
+- The final ASan client passed 39/39 SSH driver checks, 30/30 native SFTP
+  path checks and 43/43 OpenSSH SFTP path checks after the ECDH fix. Its
+  successful OpenSSH file-operation memory check grew from 77,303,808 to
+  80,121,856 bytes.
 
 ### Next SSH development work
 
-1. Reuse authenticated connections within an MCP session. Test two requests
-   against the same profile with distinct channels and one authentication.
-   Verify that changing identity, host trust or route prevents reuse. Check
-   expiry, cancellation, disconnect and MCP shutdown with the loopback driver.
-   Preserve unknown outcomes after dispatch and never replay a command.
-2. Stream OpenSSH SFTP files larger than 8 MiB. The current client in
-   `src/cdx-core/sftp_client.c` buffers an entire file. Exercise upload,
-   download and comparison with a larger binary fixture. Check bounded
-   memory, exclusive creation, readback verification, cancellation and
-   cleanup before updating the documented limits.
+1. Validate the fixed OpenSSH streaming and native handshake behavior on an
+   authorized Linux runner. Linux gates and installed-client adoption remain
+   unverified. Further
+   candidates include profile health checks, connection diagnostics,
+   incremental sync and Linux tunnel ownership.
 
 ## SSH client choice (0.10.0)
 

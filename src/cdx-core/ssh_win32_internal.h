@@ -10,6 +10,7 @@
 
 typedef struct ssh_secret {
     char user[256];
+    FILETIME last_written;
     char *password;
     char *key;
     size_t key_size;
@@ -26,6 +27,12 @@ typedef struct ssh_context {
     LIBSSH2_SFTP *sftp;
     LIBSSH2_SFTP_HANDLE *sftp_handle;
     size_t allocations;
+    char identity[65];
+    uint64_t expires;
+    char cng_api[64];
+    int32_t cng_status;
+    char local_kex_sha256[65], remote_kex_sha256[65];
+    size_t local_kex_len, remote_kex_len;
     ssh_secret bastion_secret, target_secret, su_secret;
 } ssh_context;
 
@@ -41,6 +48,11 @@ static inline int stopped(ssh_context *context, int pause) {
 }
 
 int cdx_tunnel_start(ssh_context *context);
+void cdx_wincng_set_context(ssh_context *context);
+void cdx_wincng_clear_context(void);
+void cdx_libssh2_session_diagnostic(LIBSSH2_SESSION *session, char *output, size_t capacity);
+void cdx_libssh2_session_snapshot(LIBSSH2_SESSION *session);
+void cdx_libssh2_session_hash(LIBSSH2_SESSION *session, char *output, size_t capacity);
 void cdx_ssh_cleanup(ssh_context *context);
 int cdx_sftp_validate_paths(const cdx_sftp_options *options);
 int cdx_sftp_transfer(ssh_context *context);

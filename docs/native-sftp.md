@@ -11,7 +11,7 @@ The system client on Windows and Linux uses `ssh -s` with the SFTP v3
 subsystem. Strict known_hosts, aliases, optional identity files, cancellation
 and the same no-replay rules apply. It supports `stat`, inline `read` and
 exclusive `write`, plus `upload`, `download` and `compare` on individual
-regular files up to 8 MiB. Supply a trusted alias or a named profile.
+regular files up to 64 MiB. Supply a trusted alias or a named profile.
 For a directory root set `recursive=true`. Both upload and download require
 a new destination and `allow_write=true`. The same profile supports a
 read-only comparison of existing trees.
@@ -39,17 +39,28 @@ For example, this Windows call downloads a new tree through a trusted alias.
 }
 ```
 
-One OpenSSH SFTP session handles the whole request. Limits are 8 MiB per
-file, 64 MiB in aggregate, 4096 entries including the root, 1000 immediate
+One OpenSSH SFTP session handles the whole request. Limits are 64 MiB per
+file or tree, 4096 entries including the root, 1000 immediate
 children per directory, 32 levels and 255 UTF-8 bytes per child name. The
 full remote path must fit in 4096 bytes. Directory listings and LSTAT data
 are checked before a download creates the root. Links, special files and
 unsafe names are rejected. Windows rejects colliding remote sibling names
 before download. Empty files and directories are preserved.
 
-The client frames paths and binary data directly. It creates remote files
-exclusively, verifies uploads by reopening the file and reads a download
-twice before local create-only publication. Keep the source stable throughout.
+The client sends one request at a time with at most 32 KiB of file data
+per block. It reads uploads directly into the outgoing packet. The SFTP
+stream state, including the receive frame and comparison block, is capped
+at 300 KiB at compile time. Directory lists, paths, inline results, process
+buffers and the system client have separate memory costs. Each operation
+has a 65,536-request budget and one deadline covering both passes.
+
+The client creates remote files exclusively and verifies uploads by
+reopening them and comparing against the rewound local source through EOF.
+Downloads stream to a new sibling temporary file, flush it, then compare
+its bytes with a second remote read before create-only publication.
+Interrupted or mismatched downloads discard the current temporary file.
+Check `cleanup_complete`. A cancelled upload can leave acknowledged bytes
+on the server. Keep the source stable throughout.
 A server may omit the SSH exit status after acknowledging the final SFTP
 packet. Inspect `client_exit_code` separately. An interrupted write without
 a conclusive reply remains unknown. A local publication error may follow
@@ -155,7 +166,8 @@ a remote file or tree, or guarantee of server-side durable storage.
 
 ## Limits and connection settings
 
-- Each side is limited to 256 MiB of file contents and 4,096 entries including
+- Windows native SFTP allows 256 MiB per side. OpenSSH allows 64 MiB.
+  Both support 4,096 entries including
   the root. Directory traversal is limited to 32 levels. Use ordinary files,
   directories and Windows-compatible names. Links, reparse points and special
   entries are unsupported. Download rejects sibling names that differ only
@@ -165,6 +177,9 @@ a remote file or tree, or guarantee of server-side durable storage.
 - The whole request shares one deadline, including verification.
   `timeout_ms` defaults to 30,000 and accepts up to 300,000. An MCP client
   can cancel an active request.
+- Windows MCP native SFTP can [reuse a verified transport](native-ssh.md#reuse-a-verified-connection)
+  with `reuse_ms` on each call. Each operation creates its own subsystem.
+  OpenSSH launches a separate client per operation.
 - Use the same [SSH endpoints](native-ssh.md) and independent host-key pins
   for `direct` and `jump` routes. A jump requires `bastion`. SFTP uses the
   authenticated account's permissions and cannot use interactive bastion
@@ -184,8 +199,15 @@ Omit `data_hex`, `offset` and `read_bytes` for path transfers and comparisons.
 
 After `eng\test.cmd`, run these commands from the repository root with the
 existing Paramiko test dependency. The C11 driver exercises the built MCP
-server against a temporary loopback SFTP endpoint. The full run includes a
-262,147-byte binary file, larger than the inline read and write limits.
+server against a temporary loopback SFTP endpoint. The native run includes
+a 262,147-byte binary file and two requests on one authenticated transport.
+The full OpenSSH run uses 12,582,915 bytes for individual and recursive
+transfers, checks late corruption and cancellation, and rejects a file one
+byte above 64 MiB. It measures peak per-process memory in the client's
+Windows job around the successful upload, download and comparison. The
+fixture generator runs outside that job. The growth threshold is 8 MiB.
+The driver reports the later peak including interruption and error
+fixtures separately.
 
 ```text
 python -B tests/protocol/test_sftp.py build/bin/cdx.exe build/protocol/cdx-stdio-tests.exe --pilot

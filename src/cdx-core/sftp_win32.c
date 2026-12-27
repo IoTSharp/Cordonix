@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include "ssh_win32_internal.h"
 #include "sftp_tree.h"
+#include "sftp_local.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +34,6 @@ typedef struct transfer {
     int upload, download;
     tree local, remote;
     wchar_t local_path[LOCAL_CAP];
-    wchar_t temporary[LOCAL_CAP];
     char remote_path[REMOTE_CAP];
     char buffer[CHUNK], check[CHUNK];
 } transfer;
@@ -414,86 +414,122 @@ static int receive_file(transfer *t, HANDLE file, const item *entry, int verify)
     return different(t, entry, "size");
 }
 
-static HANDLE new_download(transfer *t) {
-    const wchar_t *separator = wcsrchr(t->local_path, L'\\');
-    DWORD attributes = GetFileAttributesW(t->local_path);
-    if (attributes != INVALID_FILE_ATTRIBUTES) {
-        fail(t, "already_exists", "Local destination already exists");
-        return INVALID_HANDLE_VALUE;
+static const char *new_download(cdx_sftp_local *local, const wchar_t *path) {
+    const wchar_t *separator = wcsrchr(path, L'\\');
+    wchar_t *temporary;
+    size_t capacity;
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return "already_exists";
+    if (!separator) return "validation_error";
+    capacity = (size_t)(separator - path) + 64u;
+    if (capacity > LOCAL_CAP) capacity = LOCAL_CAP;
+    temporary = malloc(capacity * sizeof(*temporary));
+    if (!temporary) return "io_error";
+    if (_snwprintf_s(temporary, capacity, _TRUNCATE, L"%.*ls.cdx-sftp-%lu-%llu.tmp",
+            (int)(separator - path + 1), path, GetCurrentProcessId(), GetTickCount64()) < 0) {
+        free(temporary);
+        return "validation_error";
     }
-    if (!separator || _snwprintf_s(t->temporary, LOCAL_CAP, _TRUNCATE, L"%.*ls.cdx-sftp-%lu-%llu.tmp",
-            (int)(separator - t->local_path + 1), t->local_path, GetCurrentProcessId(), GetTickCount64()) < 0) {
-        fail(t, "validation_error", "Invalid download path");
-        return INVALID_HANDLE_VALUE;
-    }
-    HANDLE file = CreateFileW(t->temporary, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
+    local->file = CreateFileW(temporary, GENERIC_READ | GENERIC_WRITE | DELETE, 0, NULL, CREATE_NEW,
                               FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) fail(t, "io_error", "Cannot create local temporary file");
-    return file;
+    free(temporary);
+    return local->file == INVALID_HANDLE_VALUE ? "io_error" : NULL;
 }
 
-/* Publish or discard the same file that was verified, without reopening by name. */
-static int finish_download(transfer *t, HANDLE file, int ok) {
-    FILE_DISPOSITION_INFO discard = {TRUE};
-    if (ok && !stopped(t->ssh, 0)) {
-        DWORD bytes = (DWORD)(wcslen(t->local_path) * sizeof(wchar_t));
-        DWORD length = (DWORD)sizeof(FILE_RENAME_INFO) + bytes;
-        FILE_RENAME_INFO *rename = (FILE_RENAME_INFO *)calloc(1, length);
-        if (rename) {
-            DWORD error;
-            rename->ReplaceIfExists = FALSE;
-            rename->FileNameLength = bytes;
-            memcpy(rename->FileName, t->local_path, bytes);
-            ok = SetFileInformationByHandle(file, FileRenameInfo, rename, length);
-            error = GetLastError();
-            free(rename);
-            if (ok) return 1;
-            fail(t, error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS ? "already_exists" : "io_error",
-                 "Cannot publish local file without replacing an existing path");
-        } else fail(t, "io_error", "Cannot allocate download destination");
+const char *cdx_sftp_local_open(cdx_sftp_local *local, const wchar_t *path, int download, uint64_t *size) {
+    if (download) {
+        const char *error = new_download(local, path);
+        if (error) return error;
+    } else {
+        BY_HANDLE_FILE_INFORMATION info;
+        local->file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                                  FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+        if (local->file == INVALID_HANDLE_VALUE) {
+            DWORD error = GetLastError();
+            if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return "not_found";
+            DWORD attributes = GetFileAttributesW(path);
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+                return "validation_error";
+            return "io_error";
+        }
+        if (GetFileType(local->file) != FILE_TYPE_DISK || !GetFileInformationByHandle(local->file, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE))) {
+            CloseHandle(local->file);
+            return "validation_error";
+        }
+        *size = ((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow;
     }
-    if (!SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)))
-        t->result->cleanup_complete = 0;
-    return 0;
+    local->path = path;
+    local->download = download;
+    return NULL;
+}
+
+int cdx_sftp_local_read(cdx_sftp_local *local, unsigned char *bytes, size_t n) {
+    DWORD got;
+    return ReadFile(local->file, bytes, (DWORD)n, &got, NULL) && got == n;
+}
+
+int cdx_sftp_local_write(cdx_sftp_local *local, const unsigned char *bytes, size_t n) {
+    DWORD sent;
+    return WriteFile(local->file, bytes, (DWORD)n, &sent, NULL) && sent == n;
+}
+
+int cdx_sftp_local_rewind(cdx_sftp_local *local, uint64_t size) {
+    LARGE_INTEGER start = {0}, actual;
+    return (!local->download || FlushFileBuffers(local->file)) && GetFileSizeEx(local->file, &actual) &&
+        (uint64_t)actual.QuadPart == size && SetFilePointerEx(local->file, start, NULL, FILE_BEGIN);
+}
+
+/* Rename the verified handle itself. A concurrent creator wins without replacement. */
+static const char *publish_download(cdx_sftp_local *local) {
+    DWORD bytes = (DWORD)(wcslen(local->path) * sizeof(wchar_t));
+    DWORD length = (DWORD)sizeof(FILE_RENAME_INFO) + bytes;
+    FILE_RENAME_INFO *rename = calloc(1, length);
+    DWORD error;
+    if (!rename) return "io_error";
+    rename->ReplaceIfExists = FALSE;
+    rename->FileNameLength = bytes;
+    memcpy(rename->FileName, local->path, bytes);
+    error = SetFileInformationByHandle(local->file, FileRenameInfo, rename, length) ? ERROR_SUCCESS : GetLastError();
+    free(rename);
+    if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) return "already_exists";
+    return error ? "io_error" : NULL;
+}
+
+const char *cdx_sftp_local_close(cdx_sftp_local *local, int publish, int *clean) {
+    const char *error = NULL;
+    if (!local->path) return NULL;
+    if (local->download) {
+        FILE_DISPOSITION_INFO discard = {TRUE};
+        if (publish) error = publish_download(local);
+        if ((!publish || error) && !SetFileInformationByHandle(local->file, FileDispositionInfo, &discard, sizeof(discard)))
+            *clean = 0;
+    }
+    if (!CloseHandle(local->file)) { *clean = 0; error = "io_error"; }
+    local->path = NULL;
+    return error;
 }
 
 static int process_file(transfer *t, const item *entry) {
-    HANDLE file;
-    BY_HANDLE_FILE_INFORMATION info;
-    LARGE_INTEGER start = {0};
+    cdx_sftp_local local = {0};
+    uint64_t size = 0;
+    const char *error = cdx_sftp_local_open(&local, t->local_path, t->download, &size);
     int ok = 0;
-    if (t->download) {
-        file = new_download(t);
-        if (file == INVALID_HANDLE_VALUE) return 0;
-        if (!receive_file(t, file, entry, 0)) goto done;
-        if (!FlushFileBuffers(file)) {
-            fail(t, "io_error", "Cannot flush local download");
-            goto done;
-        }
-    } else {
-        file = CreateFileW(t->local_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-        if (file == INVALID_HANDLE_VALUE) return fail(t, "io_error", "Cannot open local source");
-    }
-    if (GetFileType(file) != FILE_TYPE_DISK || !GetFileInformationByHandle(file, &info) ||
-        (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) ||
-        (((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow) != entry->size) {
-        fail(t, "file_changed", "Local file type or size changed");
+    if (error) return fail(t, error, "Cannot open local source or create a new download");
+    if (!t->download && size != entry->size) {
+        fail(t, "file_changed", "Local file size changed");
         goto done;
     }
-    if (t->upload && !send_file(t, file, entry)) goto done;
+    if (t->download && !receive_file(t, local.file, entry, 0)) goto done;
+    if (t->upload && !send_file(t, local.file, entry)) goto done;
     t->result->stage = "sftp_verify";
-    if (!SetFilePointerEx(file, start, NULL, FILE_BEGIN)) {
-        fail(t, "io_error", "Cannot rewind local file");
+    if (!cdx_sftp_local_rewind(&local, entry->size)) {
+        fail(t, "io_error", "Cannot flush or rewind local file");
         goto done;
     }
-    ok = receive_file(t, file, entry, 1);
+    ok = receive_file(t, local.file, entry, 1) && !stopped(t->ssh, 0);
 done:
-    if (t->download) ok = finish_download(t, file, ok);
-    if (!CloseHandle(file)) {
-        t->result->cleanup_complete = 0;
-        if (ok) ok = fail(t, "io_error", "Cannot close local file");
-    }
+    error = cdx_sftp_local_close(&local, ok, &t->result->cleanup_complete);
+    if (error && ok) return fail(t, error, "Cannot close or publish the verified local file");
     if (ok) {
         ++t->result->files_verified;
         t->result->verified_bytes += (size_t)entry->size;

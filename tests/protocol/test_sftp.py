@@ -41,6 +41,8 @@ class Files(paramiko.SFTPServerInterface):
 
     def stat(self, path):
         try:
+            if path in ('/cancel-download', '/cancel-compare', '/second-pass'):
+                path = '/raw.bin'
             return paramiko.SFTPAttributes.from_stat(self.path(path).stat())
         except OSError as error:
             return paramiko.SFTPServer.convert_errno(error.errno)
@@ -73,7 +75,8 @@ class Files(paramiko.SFTPServerInterface):
 
     def open(self, path, flags, attr):
         try:
-            filename = self.path(path)
+            alias = path in ('/cancel-download', '/cancel-compare', '/second-pass')
+            filename = self.path('/raw.bin' if alias else path)
             descriptor = os.open(filename, flags | getattr(os, 'O_BINARY', 0), 0o600)
             if path in ('/lost-open.bin', '/second-lost-open.bin'):
                 os.close(descriptor)
@@ -82,6 +85,32 @@ class Files(paramiko.SFTPServerInterface):
             mode = 'wb' if flags & os.O_WRONLY else 'rb'
             file = os.fdopen(descriptor, mode)
             handle = paramiko.SFTPHandle(flags)
+            if path.startswith('/cancel-'):
+                marker = self.server_root.parent / 'client' / (path[1:] + '.ready')
+                class Paused(paramiko.SFTPHandle):
+                    def pause(self, offset):
+                        if offset and not marker.exists():
+                            marker.touch(exist_ok=False)
+                            fixture.STOP.wait(2)
+                    def read(self, offset, length):
+                        self.pause(offset)
+                        return super().read(offset, length)
+                    def write(self, offset, data):
+                        self.pause(offset)
+                        return super().write(offset, data)
+                handle = Paused(flags)
+            if path == '/second-pass':
+                seen = self.server_root.parent / 'client' / 'first-pass'
+                if seen.exists():
+                    class Changed(paramiko.SFTPHandle):
+                        def read(self, offset, length):
+                            data = super().read(offset, length)
+                            if data and offset + len(data) == filename.stat().st_size:
+                                return data[:-1] + bytes([data[-1] ^ 1])
+                            return data
+                    handle = Changed(flags)
+                else:
+                    seen.touch(exist_ok=False)
             if path == '/slow.bin':
                 class Delayed(paramiko.SFTPHandle):
                     def read(self, offset, length):
@@ -143,6 +172,8 @@ def main():
             content = b'\x00\xff\r\n' + '中文 $()'.encode()
             Path(cwd, 'fixture.bin').write_bytes(content)
             Path(cwd, 'slow.bin').write_bytes(content)
+            with Path(cwd, 'oversize.bin').open('xb') as oversized:
+                oversized.truncate(64 * 1024 * 1024 + 1)
             fixture.store(aliases[0], 'fixture', fixture.PASSWORD)
             fixture.worker(fixture.listen, listener, cwd)
             client = fixture.Client(Path(sys.argv[1]))

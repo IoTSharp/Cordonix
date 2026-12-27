@@ -51,6 +51,7 @@ typedef struct cdx_ssh_forward {
 typedef struct cdx_ssh_tunnel cdx_ssh_tunnel;
 typedef struct cdx_ssh_session {
     cdx_ssh_tunnel *slots[CDX_SSH_MAX_TUNNELS];
+    struct ssh_context *idle;
 } cdx_ssh_session;
 
 typedef struct cdx_ssh_tunnel_info {
@@ -64,7 +65,8 @@ typedef struct cdx_ssh_tunnel_info {
 #ifdef _WIN32
 void cdx_ssh_tunnel_inspect(cdx_ssh_tunnel *tunnel, cdx_ssh_tunnel_info *info);
 int cdx_ssh_tunnel_close(cdx_ssh_tunnel **slot);
-void cdx_ssh_session_clear(cdx_ssh_session *session);
+int cdx_ssh_session_expire(cdx_ssh_session *session, int force);
+int cdx_ssh_session_clear(cdx_ssh_session *session);
 #endif
 
 typedef struct cdx_ssh_request {
@@ -83,6 +85,8 @@ typedef struct cdx_ssh_request {
     const char *backend; /* NULL or auto selects once, before any connection. */
     const char *known_hosts_path;
     const cdx_ssh_forward *forward;
+    cdx_ssh_session *session;
+    uint32_t reuse_ms;
 } cdx_ssh_request;
 
 typedef struct cdx_ssh_result {
@@ -93,6 +97,11 @@ typedef struct cdx_ssh_result {
     const char *backend_reason;
     const char *error_kind;
     int libssh2_error;
+    char libssh2_message[256];
+    char libssh2_negotiation[1024];
+    char libssh2_exchange_hash[129];
+    char cng_api[64];
+    int32_t cng_status;
     uint64_t handshake_ms;
     unsigned int handshake_calls;
     char kex_method[128], host_key_method[128];
@@ -105,6 +114,7 @@ typedef struct cdx_ssh_result {
     const char *bastion_host_key_type;
     int target_authenticated;
     int bastion_authenticated;
+    int connection_reused, connection_retained;
     int dispatch_uncertain;
     int client_exit_known;
     uint32_t client_exit_code;

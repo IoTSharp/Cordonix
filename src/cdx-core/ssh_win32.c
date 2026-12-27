@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "ssh_win32_internal.h"
 #include "ssh_client.h"
+#include "file_ops_internal.h"
 #include <wincred.h>
 #include <bcrypt.h>
 #include <errno.h>
@@ -25,6 +26,8 @@ static int run_interaction(ssh_context *context);
 static int run_sftp(ssh_context *context);
 static void clear_secret(ssh_secret *secret);
 static int wait_for_io(ssh_context *context, LIBSSH2_SESSION *session);
+static int prepare_connection(ssh_context **current);
+static int retain_connection(ssh_context *context);
 
 void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
     ssh_context local, *context = &local;
@@ -38,7 +41,7 @@ void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *resu
     result->proxy.socket = UINTPTR_MAX;
     if (!validate(request)) return;
     /* The libssh2 allocator stores the context address for the session lifetime. */
-    if (request->forward) {
+    if (request->forward || request->reuse_ms) {
         context = calloc(1, sizeof(*context));
         if (!context) { result->status = "execution_error"; return; }
     } else memset(context, 0, sizeof(*context));
@@ -46,6 +49,13 @@ void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *resu
     context->socket = INVALID_SOCKET; context->deadline = started + request->timeout_ms;
     result->status = "connection_error"; result->message = "SSH connection did not complete";
     if (stopped(context, 0)) goto done;
+    if (request->reuse_ms) {
+        if (!prepare_connection(&context)) goto done;
+        if (result->connection_reused) {
+            initialized = socket_initialized = 1;
+            goto dispatch;
+        }
+    }
     if (WSAStartup(MAKEWORD(2, 2), &winsock)) goto done;
     socket_initialized = 1;
     if (libssh2_init(0)) goto done;
@@ -81,13 +91,17 @@ void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *resu
         }
         goto done;
     }
+dispatch:
     result->stdout_data = (unsigned char *)calloc(request->output_limit_bytes + 1u, 1);
     result->stderr_data = (unsigned char *)calloc(request->output_limit_bytes + 1u, 1);
     if (!result->stdout_data || !result->stderr_data) { result->status = "execution_error"; result->message = "Cannot allocate bounded SSH output"; goto done; }
     if (!strcmp(request->route, "interactive")) (void)run_interaction(context);
-    else if (authenticate(context, context->target, &request->target, &context->target_secret)) {
-        if (request->sftp) (void)run_sftp(context);
-        else (void)run_command(context);
+    else if (result->connection_reused || authenticate(context, context->target, &request->target, &context->target_secret)) {
+        int ok = request->sftp ? run_sftp(context) : run_command(context);
+        if (ok && request->reuse_ms && retain_connection(context)) {
+            result->elapsed_ms = GetTickCount64() - started;
+            return;
+        }
     }
     goto done;
 probed:
@@ -150,6 +164,8 @@ static int validate(const cdx_ssh_request *request) {
         request->output_limit_bytes > CDX_SSH_MAX_OUTPUT || strlen(request->script) > CDX_SSH_MAX_SCRIPT ||
         !valid_endpoint(&request->target)) return 0;
     if (strcmp(request->route, "direct") && !valid_endpoint(&request->bastion)) return 0;
+    if (request->reuse_ms && (!request->session || request->reuse_ms < 1000u || request->reuse_ms > 300000u ||
+        (!request->sftp && strcmp(request->action, "execute")) || !strcmp(request->route, "interactive"))) return 0;
     if (request->forward || !strcmp(request->action, "tunnel_create")) {
         const cdx_ssh_forward *f = request->forward;
         return f && !strcmp(request->action, "tunnel_create") && !request->sftp && !*request->script &&
@@ -286,6 +302,7 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
     result->handshake_calls = 0;
     result->handshake_ms = 0;
     result->kex_method[0] = result->host_key_method[0] = 0;
+    cdx_wincng_set_context(context);
     *session = libssh2_session_init_ex(session_allocate, session_release, session_resize, context);
     if (!*session) return 0;
     libssh2_session_set_blocking(*session, 0);
@@ -297,6 +314,7 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
     for (unsigned int i = 0; i < SSH_POLLS && !stopped(context, 0); ++i) {
         ++result->handshake_calls;
         rc = libssh2_session_handshake(*session, context->socket);
+        cdx_libssh2_session_snapshot(*session);
         if (rc != LIBSSH2_ERROR_EAGAIN) break;
         /* A nested session can already have data in the outer channel. */
         if (tunneled) {
@@ -320,11 +338,32 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
         return 0;
     }
     if (rc) {
+        char *detail = NULL;
+        int detail_length = 0;
+        if (libssh2_session_last_error(*session, &detail, &detail_length, 0) &&
+            detail && detail_length > 0) {
+            size_t copy = (size_t)detail_length;
+            if (copy >= sizeof(result->libssh2_message))
+                copy = sizeof(result->libssh2_message) - 1u;
+            memcpy(result->libssh2_message, detail, copy);
+            result->libssh2_message[copy] = 0;
+        }
+        if (context->cng_api[0]) {
+            memcpy(result->cng_api, context->cng_api, sizeof(result->cng_api));
+            result->cng_api[sizeof(result->cng_api) - 1u] = 0;
+            result->cng_status = context->cng_status;
+        }
+        cdx_libssh2_session_hash(*session, result->libssh2_exchange_hash,
+                                 sizeof(result->libssh2_exchange_hash));
+        cdx_libssh2_session_diagnostic(*session, result->libssh2_negotiation,
+                                       sizeof(result->libssh2_negotiation));
         session_failure(result, rc, 0);
         if (rc == LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE && *result->kex_method)
             result->message = "SSH method negotiation completed but key exchange failed before pin verification";
         return 0;
     }
+    cdx_libssh2_session_hash(*session, result->libssh2_exchange_hash,
+                             sizeof(result->libssh2_exchange_hash));
     hash = (const unsigned char *)libssh2_hostkey_hash(*session, LIBSSH2_HOSTKEY_HASH_SHA256);
     if (!hash) {
         context->result->status = "handshake_failed";
@@ -414,6 +453,7 @@ static int load_secret(ssh_context *context, const cdx_ssh_endpoint *endpoint, s
         char *user = NULL;
         int count;
         if (alias && CredReadW(alias, CRED_TYPE_GENERIC, 0, &credential)) {
+            secret->last_written = credential->LastWritten;
             if (credential->UserName) user = utf8(credential->UserName, -1);
             if (credential->CredentialBlobSize && credential->CredentialBlobSize <= 8192u && !(credential->CredentialBlobSize % sizeof(wchar_t))) {
                 count = (int)(credential->CredentialBlobSize / sizeof(wchar_t));
@@ -459,7 +499,7 @@ static int load_secret(ssh_context *context, const cdx_ssh_endpoint *endpoint, s
 static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cdx_ssh_endpoint *endpoint, ssh_secret *secret) {
     int rc;
     context->result->stage = session == context->bastion ? "bastion_authentication" : "target_authentication";
-    if (!load_secret(context, endpoint, secret)) return 0;
+    if (!secret->password && !secret->key && !load_secret(context, endpoint, secret)) return 0;
     if (!secret->key && !secret->password) { context->result->status = "credential_error"; context->result->message = "Supply a credential alias or private key path"; return 0; }
     do {
         if (stopped(context, 0)) return 0;
@@ -740,6 +780,136 @@ static void redact_output(cdx_ssh_result *result, const ssh_secret *secret) {
             if (!memcmp(buffers[stream] + i, secret->password, length)) memset(buffers[stream] + i, '*', length);
 }
 
+static void clear_request_secrets(ssh_context *context) {
+    if (!context->request->sftp) {
+        redact_output(context->result, &context->target_secret);
+        redact_output(context->result, &context->bastion_secret);
+        redact_output(context->result, &context->su_secret);
+    }
+    clear_secret(&context->target_secret); clear_secret(&context->bastion_secret); clear_secret(&context->su_secret);
+}
+
+/* Hash resolved endpoint fields, including the current key bytes or the vault's
+   revision. No password, password digest or profile-owned pointer stays idle. */
+static int endpoint_identity(ssh_context *context, const cdx_ssh_endpoint *endpoint,
+                             ssh_secret *secret, cdx_file_sha256 *hash) {
+    const char *fields[] = {endpoint->host, endpoint->host_key_sha256, endpoint->user, endpoint->credential,
+                            endpoint->private_key_path, secret->user};
+    if (!load_secret(context, endpoint, secret)) return 0;
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+        cdx_file_sha256_update(hash, (const unsigned char *)fields[i], strlen(fields[i]) + 1u);
+    cdx_file_sha256_update(hash, (const unsigned char *)&endpoint->port, sizeof(endpoint->port));
+    cdx_file_sha256_update(hash, (const unsigned char *)&secret->last_written, sizeof(secret->last_written));
+    cdx_file_sha256_update(hash, (const unsigned char *)&secret->key_size, sizeof(secret->key_size));
+    if (secret->key) cdx_file_sha256_update(hash, (const unsigned char *)secret->key, secret->key_size);
+    return 1;
+}
+
+static int drop_idle(cdx_ssh_session *session, cdx_ssh_result *owner) {
+    ssh_context *idle = session->idle;
+    cdx_ssh_request request = {0};
+    cdx_ssh_result result = {0};
+    session->idle = NULL;
+    idle->request = &request;
+    idle->result = &result;
+    result.cleanup_complete = 1;
+    cdx_ssh_cleanup(idle);
+    free(idle);
+    libssh2_exit();
+    if (!WSACleanup() && result.cleanup_complete) return 1;
+    if (owner) {
+        owner->cleanup_complete = 0;
+        owner->stage = "connection_cleanup";
+        owner->status = "cleanup_error";
+        owner->message = "Could not completely release the previous SSH connection";
+        owner->session_allocations_remaining = result.session_allocations_remaining;
+    }
+    return 0;
+}
+
+int cdx_ssh_session_expire(cdx_ssh_session *session, int force) {
+    ssh_context *idle = session->idle;
+    if (!idle) return 1;
+    if (!force && GetTickCount64() < idle->expires) {
+        char byte;
+        int got = recv(idle->socket, &byte, 1, MSG_PEEK);
+        if (got > 0 || (got < 0 && WSAGetLastError() == WSAEWOULDBLOCK)) return 1;
+    }
+    return drop_idle(session, NULL);
+}
+
+static int prepare_connection(ssh_context **current) {
+    ssh_context *fresh = *current;
+    const cdx_ssh_request *q = fresh->request;
+    cdx_ssh_result *r = fresh->result;
+    ssh_context *idle = q->session->idle;
+    const char *proxy = q->proxy ? q->proxy : "auto";
+    cdx_file_sha256 hash;
+    int valid = 1;
+    cdx_file_sha256_init(&hash);
+    cdx_file_sha256_update(&hash, (const unsigned char *)q->route, strlen(q->route) + 1u);
+    cdx_file_sha256_update(&hash, (const unsigned char *)proxy, strlen(proxy) + 1u);
+    if (!strcmp(q->route, "jump")) {
+        r->stage = "bastion_authentication";
+        valid = endpoint_identity(fresh, &q->bastion, &fresh->bastion_secret, &hash);
+    }
+    if (valid) {
+        r->stage = "target_authentication";
+        valid = endpoint_identity(fresh, &q->target, &fresh->target_secret, &hash);
+    }
+    if (valid) cdx_file_sha256_finish(&hash, fresh->identity);
+    SecureZeroMemory(&hash, sizeof(hash));
+    if (!idle) return valid;
+    if (!valid || GetTickCount64() >= idle->expires || strcmp(idle->identity, fresh->identity)) {
+        return drop_idle(q->session, r) && valid;
+    }
+    /* The nonblocking callbacks refer to the original heap context. Transfer
+       only this call's borrowed pointers and freshly loaded secrets to it. */
+    q->session->idle = NULL;
+    idle->request = q;
+    idle->result = r;
+    idle->deadline = fresh->deadline;
+    idle->polls = 0;
+    idle->target_secret = fresh->target_secret;
+    idle->bastion_secret = fresh->bastion_secret;
+    free(fresh);
+    *current = idle;
+    r->connection_reused = r->target_authenticated = r->target_host_key_verified = 1;
+    r->host_key_type = host_key_type(idle->target);
+    memcpy(r->host_key_sha256, q->target.host_key_sha256, sizeof(r->host_key_sha256));
+    if (idle->bastion) {
+        r->bastion_authenticated = r->bastion_host_key_verified = 1;
+        r->bastion_host_key_type = host_key_type(idle->bastion);
+        memcpy(r->bastion_host_key_sha256, q->bastion.host_key_sha256, sizeof(r->bastion_host_key_sha256));
+    }
+    r->proxy.status = "reused";
+    r->proxy.cleanup_complete = 1;
+    memcpy(r->proxy.selected_proxy, "direct", sizeof("direct"));
+    return 1;
+}
+
+static int retain_connection(ssh_context *context) {
+    const cdx_ssh_request *q = context->request;
+    cdx_ssh_result *r = context->result;
+    if (!r->cleanup_complete || !r->target_host_key_verified || !r->target_authenticated ||
+        !r->proxy.cleanup_complete || strcmp(r->proxy.selected_proxy, "direct") || context->sftp_handle) return 0;
+    for (unsigned int i = 0; i < 200u && !stopped(context, 0); ++i) {
+        int rc = context->sftp ? libssh2_sftp_shutdown(context->sftp) : libssh2_channel_free(context->channel);
+        if (rc == LIBSSH2_ERROR_EAGAIN) { Sleep(5); continue; }
+        context->sftp = NULL;
+        context->channel = NULL;
+        if (rc || stopped(context, 0)) return 0;
+        clear_request_secrets(context);
+        context->expires = GetTickCount64() + q->reuse_ms;
+        context->request = NULL;
+        context->result = NULL;
+        q->session->idle = context;
+        r->connection_retained = 1;
+        return 1;
+    }
+    return 0;
+}
+
 void cdx_ssh_cleanup(ssh_context *context) {
     uint64_t deadline = GetTickCount64() + 2000u;
     LIBSSH2_SESSION *sessions[2] = {context->target, context->bastion};
@@ -773,15 +943,11 @@ void cdx_ssh_cleanup(ssh_context *context) {
         if (rc) context->result->cleanup_complete = 0;
     }
     if (context->socket != INVALID_SOCKET && closesocket(context->socket)) context->result->cleanup_complete = 0;
-    if (!context->request->sftp) {
-        redact_output(context->result, &context->target_secret);
-        redact_output(context->result, &context->bastion_secret);
-        redact_output(context->result, &context->su_secret);
-    }
-    clear_secret(&context->target_secret); clear_secret(&context->bastion_secret); clear_secret(&context->su_secret);
-    context->result->session_allocations_remaining = context->allocations;
+    clear_request_secrets(context);
+    context->result->session_allocations_remaining += context->allocations;
     if (context->allocations) context->result->cleanup_complete = 0;
     if (context->result->proxy.status && !context->result->proxy.cleanup_complete) context->result->cleanup_complete = 0;
+    cdx_wincng_clear_context();
 }
 
 static LIBSSH2_ALLOC_FUNC(session_allocate) {

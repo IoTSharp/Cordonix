@@ -215,7 +215,7 @@ static int run_mcp(cdx_tool_profile profile) {
     HANDLE input_thread;
     unsigned count = 0, iteration;
     ULONGLONG deadline = GetTickCount64() + SESSION_MAX_MS;
-    int initialized = 0;
+    int initialized = 0, ssh_clean = 1;
     const cdx_tool_catalog catalog = cdx_tool_profile_catalog(profile);
     cdx_ssh_session ssh = {0};
     cdx_phone_session *phone = cdx_phone_session_create();
@@ -236,6 +236,7 @@ static int run_mcp(cdx_tool_profile profile) {
         size_t input_bytes;
         (void)finish_active(&active, 0);
         if (reader.eof) break;
+        if (!active.thread && !cdx_ssh_session_expire(&ssh, 0)) ssh_clean = 0;
         run_pending(&queue, &active, phone, &ssh, deadline, &catalog);
         now = GetTickCount64();
         if (now >= deadline) break;
@@ -322,10 +323,10 @@ static int run_mcp(cdx_tool_profile profile) {
         ExitProcess(1);
     }
     cdx_workspace_clear();
-    cdx_ssh_session_clear(&ssh);
+    if (!cdx_ssh_session_clear(&ssh)) ssh_clean = 0;
     cdx_phone_session_destroy(phone);
     CloseHandle(reader.available); CloseHandle(reader.consumed); CloseHandle(reader.stop);
-    return reader.oversized ? 2 : 0;
+    return reader.oversized ? 2 : ssh_clean ? 0 : 1;
 }
 #include "run_file.h"
 #include "receipts.h"

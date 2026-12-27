@@ -3,7 +3,7 @@
 **开发版 SSH** 支持[自动选择后端、跨项目 Profile 和本地端口转发](docs/native-ssh.md)。
 `ssh` 和 `sftp` 默认使用 `backend=auto`，连接前根据身份与路由选择一次。
 已有主机别名、Ed25519 身份和 SSH Agent 可用系统 OpenSSH。Windows 原生后端负责指纹、凭据和跳板。两种后端均支持 Windows 会话内的并发回环转发。
-使用前核对当前 MCP 连接声明的字段。
+在同一 Windows MCP 会话中，每次原生执行或 SFTP 请求都可用 [`reuse_ms`](docs/native-ssh.md#reuse-a-verified-connection) 复用已验证的直连或跳板连接，每次独立打开通道。默认不复用。使用前核对当前 MCP 连接声明的字段。
 
 **Cordonix 0.9.1 的 Windows SFTP** 支持[上传、下载和校对文件或目录](docs/native-sftp.md)。用 `local_path` 指定本地绝对路径，用 `path` 指定远端路径，传目录时加 `recursive=true`。上传和下载都需要 `allow_write=true`，只创建新目标，传完自动逐字节校验。两边已有文件时，用 `compare` 只读校对。
 
@@ -150,7 +150,7 @@ workspace_open -> workspace_read / workspace_search
 | `current_time` | 通过原生实时钟返回带固定 UTC 偏移的 ISO 8601 当前时间，默认 `+08:00`，不启动 PowerShell 或其他 Shell |
 | `ssh` | Windows 原生后端支持 IP 直连、SSH 跳板、交互式堡垒机和 MCP 会话内回环端口转发。OpenSSH 支持 Windows 和 Linux 非交互执行，以及 Windows 并发端口转发。 |
 | `http` | WinHTTP 原生 HTTP/HTTPS 请求，支持头、正文、代理、有界输出和取消 |
-| `sftp` | [上传、下载和校对](docs/native-sftp.md)支持 OpenSSH 文件及递归目录（单文件 8 MiB，目录合计 64 MiB）和 Windows 原生文件或目录（256 MiB）。两者均支持 `stat`、有界 `read` 和独占创建的 `write`。 |
+| `sftp` | [上传、下载和校对](docs/native-sftp.md)支持 OpenSSH 流式文件及递归目录（单文件或整棵目录树最多 64 MiB）和 Windows 原生文件或目录（256 MiB）。两者均支持 `stat`、有界 `read` 和独占创建的 `write`。 |
 | `network` | TCP/Telnet 有界收发，以及 MQTT 3.1.1 连接、QoS0 发布 |
 | `serial` | 被动串口枚举和诊断；显式请求后可主动探测、配置和字节收发 |
 | `phone` | 实验性的 Windows 原生配对/删除配对、持续连接、短信、联系人分页、电话控制与有时限等待 |

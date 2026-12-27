@@ -97,6 +97,7 @@ void cdx_tool_list_profile(cdx_json_output *output, cdx_tool_profile profile) {
         ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"OpenSSH only. Optional absolute existing known_hosts file.\"}"
         ",\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
         ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
+        ",\"reuse_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":300000,\"description\":\"Opt in per execute to reuse a verified Windows native direct or jump connection in this MCP session. Idle timeout in ms.\"}"
         ",\"action\":{\"type\":\"string\",\"enum\":[\"probe\",\"execute\",\"tunnel_create\",\"tunnel_get\",\"tunnel_list\",\"tunnel_check\",\"tunnel_close\"]"
         ",\"default\":\"probe\""
         ",\"description\":\"Probe never logs in to the target. Tunnel create needs a target or profile, remote_host and remote_port. List takes no ID. Get/check/close take only tunnel_id.\"}"

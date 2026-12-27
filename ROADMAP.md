@@ -5,13 +5,17 @@
 The [SSH contract](docs/native-ssh.md) includes automatic client selection,
 named server profiles, private first-hop budgets, error classification and
 concurrent Windows loopback forwarding through native SSH or the system
-OpenSSH client. [OpenSSH SFTP](docs/native-sftp.md) supports files,
-recursive directory transfers and inline operations. The first release of OpenSSH
+OpenSSH client. Windows MCP can retain one verified native connection
+across opted-in SSH and SFTP calls. [OpenSSH SFTP](docs/native-sftp.md)
+supports inline operations and streams files and trees up to 64 MiB.
+The first release of OpenSSH
 script execution was 0.10.0. Inspect each live schema before adoption.
 
-Further work includes Linux tunnel ownership and native Ed25519 support.
-Use the optional native handshake sample run to track interoperability. Validate deployed
-routes and fresh-client adoption independently of loopback results.
+Further work includes profile health checks, connection diagnostics,
+incremental sync, Linux tunnel ownership and native Ed25519 support.
+The Windows ECDH mpint normalization fix passed 512 independent loopback
+handshakes. Validate deployed routes and fresh-client adoption independently
+of loopback results.
 
 ## WinGet distribution
 
@@ -23,7 +27,8 @@ indexing separately from [manifest generation](docs/winget.md).
 
 The [SFTP tool](docs/native-sftp.md) transfers files and directory trees,
 verifies copied bytes and compares existing paths without modifying them.
-The Linux client still reports `not_supported` for SFTP.
+The native Linux backend reports `not_supported`. The development build
+also includes the separate OpenSSH backend.
 
 ## Local operations (0.8.0)
 

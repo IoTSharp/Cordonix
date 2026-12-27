@@ -63,6 +63,50 @@ private key material, scripts, deadlines and write permissions out of the file.
 Each call supplies its own operation and consent. Trust all local paths and
 the referenced OpenSSH configuration before using a profile.
 
+## Reuse a verified connection
+
+On Windows MCP, include `reuse_ms` on **each** native `ssh` execute or
+`sftp` call that may use or retain a connection. Set the idle lifetime
+after the call to 1000–300000 milliseconds. Keep this field outside
+the profile. Omitting it runs an independent operation. Use a direct
+target or a jump with both keys pinned. Probes, interactive routes,
+tunnels, standalone CLI calls and system OpenSSH cannot opt in.
+
+Send these two `ssh` argument objects separately on one MCP connection
+using the pinned `station` profile above.
+
+```json
+{"action":"execute","profile":"station","reuse_ms":30000,"script":"hostname\n"}
+```
+
+```json
+{"action":"execute","profile":"station","reuse_ms":30000,"script":"id -u\n"}
+```
+
+The session owns at most one idle transport in addition to its listeners.
+Each request opens a new exec channel or SFTP subsystem. Shell state, output
+limits, write permission and cancellation belong to the individual request.
+Each call reloads the profile and authentication material. The lookup includes
+the route and proxy policy, both endpoints' addresses, ports, pins, users,
+credential names and vault revisions, or key paths and key contents.
+Equivalent resolved settings can share a connection. A changed identity,
+pin or route cannot borrow the previous login. A first hop that used a
+fallback proxy is never retained.
+
+| Result | Interpretation |
+| --- | --- |
+| `connection_reused=true` | This request used an earlier verified transport. Authentication and verification flags describe that transport. `handshake_calls` and `handshake_ms` are zero and `proxy.status` is `reused`. |
+| `connection_retained=true` | The request released its channel and returned the transport to the session. The next call checks eligibility and expiry. |
+| `cleanup_complete=true` | Request-owned resources were released. Deliberately retained session resources are excluded from `session_allocations_remaining`. |
+
+The session checks for expiry or a closed socket on its idle tick and
+checks the deadline again before reuse. A busy worker can delay physical
+cleanup. Expired connections cannot be reused. Cancellation, a timeout,
+an unconfirmed channel result or a transport failure discards the active
+connection. MCP shutdown releases the idle connection. If a disconnect
+happens during dispatch the result can be `unknown`. Check the remote
+effect independently. Cordonix never reconnects to replay the request.
+
 ## Forward a local port in one Windows MCP session
 
 Both backends provide local forwarding on Windows. A pinned native endpoint
@@ -197,9 +241,10 @@ The initial implementation is Windows only; Linux returns `not_supported`.
 
 Endpoints accept literal IPv4 or IPv6 addresses, ports 1–65535, a user and an
 authentication source. DNS lookup is outside this initial bounded interface.
-There is one bastion per call. Ordinary probes, script execution and file
-transfers close their sessions before returning. Only an explicit
-`tunnel_create` retains a listener in the current MCP session.
+There is one bastion per call. By default, probes, script execution and file
+transfers release the transport before returning. Opt in to
+[connection reuse](#reuse-a-verified-connection) for repeated calls.
+Only `tunnel_create` retains a listener.
 
 `proxy` defaults to `auto`. The first outbound TCP connection (target for
 direct SSH, bastion for jump/interactive SSH) uses [local proxy fallback](local-proxy.md)
@@ -276,6 +321,13 @@ nonblocking step. OpenSSH diagnostic categories come from recognizable English
 stderr and may be null. They remain hints because remote stderr can contain
 the same text. A hint cannot resolve an ambiguous exit or authorize replay.
 
+Native failures also include \`libssh2_message\` and a compact
+\`libssh2_negotiation\` summary. The Windows CNG adapter reports \`cng_api\` and
+\`cng_status\` when a CNG operation fails. These fields help separate method
+negotiation, host-signature verification and cryptographic provider errors.
+The current adapter normalizes fixed-width ECDH secrets before SSH mpint
+encoding so leading zero bytes do not change the exchange hash.
+
 `status` distinguishes connection, credential, authentication and host-key
 failures from `timed_out`, `cancelled`, `output_limit` and `encoding_error`.
 `transport_status` retains the SSH/process result independently of decoding.
@@ -301,7 +353,10 @@ secret material are not included in results.
 ## Build and validate
 
 `eng/build.cmd` statically compiles the pinned source in `third_party/libssh2`
-using `eng/build-ssh.cmd`. No download occurs during builds. The source
+using `eng/build-ssh.cmd`. The C adapter in `src/cdx-core/ssh_wincng.c`
+checks PEM markers, pairs in-memory PEM allocation and release across
+the WinCNG boundary, and normalizes the fixed-width ECDH shared secret before
+mpint construction. The vendored sources remain unchanged. The source
 archive hash and regeneration command are recorded beside the dependency.
 `eng/test.cmd` is the normal C11 regression gate, including the MCP schema
 and input-validation checks. Linux's existing gate tests the explicit platform
@@ -323,7 +378,12 @@ ephemeral Ed25519 identity, and separate trust files under `build/`.
 It checks host refusal, literal stdin, stdout/stderr, exit 255, long output,
 limits, cancellation and timeout with the system OpenSSH client. Both
 tunnel backends exchange binary payloads over two live connections and
-close with a client still attached. Set `CDX_SSH_PROBE_SAMPLES=1` on the
+close with a client still attached. For native connection reuse the server
+supplies its authentication event and SSH channel number to each test
+command. The driver checks direct and jump sessions, host pins, user and
+key changes, credential rotation, expiry, interruption and shutdown. A
+server-side append followed by a lost reply tests the no-replay rule.
+Set `CDX_SSH_PROBE_SAMPLES=1` on the
 full driver invocation to collect 64 independent native key probes against
 the temporary local server with a 20-second sampling deadline.
 

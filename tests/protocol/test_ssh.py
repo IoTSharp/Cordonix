@@ -25,11 +25,13 @@ STOP = threading.Event()
 PASSWORD = "fixture-密码-$()-" + uuid.uuid4().hex
 KEY = paramiko.RSAKey.generate(2048)
 CLIENT_KEY = None
+ROTATING_ALIAS = None
 FINGERPRINT = hashlib.sha256(KEY.asbytes()).hexdigest()
 THREADS = []
 TRANSPORTS = []
 PROCESSES = []
 EVENTS = []
+SERVER_HASHES = []
 
 
 def budget():
@@ -38,7 +40,7 @@ def budget():
 
 
 def worker(function, *args):
-    if len(THREADS) >= 256:
+    if sum(thread.is_alive() for thread in THREADS) >= 256:
         raise RuntimeError("fixture thread bound")
     def run():
         try:
@@ -74,11 +76,11 @@ def store(alias, user, secret):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def shell(script, cwd):
+def shell(script, cwd, **environment):
     budget()
     process = subprocess.Popen([r"C:\Program Files\Git\bin\bash.exe", "--noprofile", "--norc", "-s"],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW)
+                               cwd=cwd, env={**os.environ, **environment}, creationflags=subprocess.CREATE_NO_WINDOW)
     PROCESSES.append(process)
     try:
         stdout, stderr = process.communicate(script, timeout=min(8, DEADLINE - time.monotonic()))
@@ -113,9 +115,12 @@ class Server(paramiko.ServerInterface):
     def __init__(self):
         self.forward = {}
         self.requests = {}
+        self.auth_event = 0
+        self.closed_marker = None
 
     def check_auth_password(self, username, password):
         EVENTS.append(("auth", username))
+        self.auth_event = len(EVENTS)
         return paramiko.AUTH_SUCCESSFUL if username == "fixture" and password == PASSWORD else paramiko.AUTH_FAILED
 
     def check_auth_publickey(self, username, key):
@@ -163,7 +168,7 @@ def forward(channel, destination):
         channel.close()
 
 
-def exec_request(channel, cwd):
+def exec_request(channel, cwd, server, transport):
     script = bytearray()
     for _ in range(15000):
         budget()
@@ -178,7 +183,16 @@ def exec_request(channel, cwd):
     else:
         raise TimeoutError("fixture script deadline")
     EVENTS.append(("script", bytes(script)))
-    out, err, code = shell(bytes(script), cwd)
+    if script.startswith(b"# observe shutdown\n"):
+        server.closed_marker = Path(cwd, "shutdown.closed")
+    if script.startswith(b"# observe expiry\n"):
+        server.closed_marker = Path(cwd, "expiry.closed")
+    if script.startswith(b"# rotate fixture credential\n") and ROTATING_ALIAS:
+        store(ROTATING_ALIAS, "fixture", "invalid-after-rotation")
+    out, err, code = shell(bytes(script), cwd, CDX_AUTH=str(server.auth_event), CDX_CHANNEL=str(channel.get_id()))
+    if script.startswith(b"# lose response\n"):
+        transport.close()
+        return
     if out:
         channel.sendall(out)
     if err:
@@ -234,13 +248,21 @@ def connection(sock, cwd):
     TRANSPORTS.append(transport)
     transport.add_server_key(KEY)
     interface = Server()
+    original_set_k_h = transport._set_K_H
+    def record_set_k_h(shared_secret, exchange_hash):
+        SERVER_HASHES.append(bytes(exchange_hash).hex())
+        return original_set_k_h(shared_secret, exchange_hash)
+    transport._set_K_H = record_set_k_h
+    handshake_deadline = time.monotonic() + (0.25 if os.environ.get("CDX_SSH_PROBE_ONLY") else 5)
     try:
         transport.start_server(server=interface)
-        for _ in range(16):
+        for _ in range(512):
             budget()
             channel = transport.accept(timeout=.2)
             if channel is None:
                 if not transport.is_active():
+                    return
+                if not interface.requests and time.monotonic() >= handshake_deadline:
                     return
                 continue
             if channel.get_id() in interface.forward:
@@ -250,7 +272,10 @@ def connection(sock, cwd):
                 budget()
                 request = interface.requests.get(channel.get_id())
                 if request:
-                    worker(exec_request if request[0] == "exec" else interactive_request, channel, cwd)
+                    if request[0] == "exec":
+                        worker(exec_request, channel, cwd, interface, transport)
+                    else:
+                        worker(interactive_request, channel, cwd)
                     break
                 STOP.wait(.01)
         for _ in range(15000):
@@ -260,11 +285,13 @@ def connection(sock, cwd):
             STOP.wait(.01)
     finally:
         transport.close()
+        if interface.closed_marker:
+            interface.closed_marker.touch(exist_ok=False)
 
 
 def listen(listener, cwd):
     listener.settimeout(.2)
-    for _ in range(256):
+    for _ in range(1024 if os.environ.get("CDX_SSH_PROBE_ONLY") else 256):
         budget()
         try:
             sock, _ = listener.accept()
@@ -318,11 +345,11 @@ class Client:
         assert self.process.returncode == 0
 
 
-def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False):
+def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotating_alias=None):
     """Supply the native driver with a temporary Ed25519 identity and isolated trust files."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    global CLIENT_KEY
+    global CLIENT_KEY, ROTATING_ALIAS
     identity = Path(cwd, "client key")
     # The build directory can inherit OWNER RIGHTS, which Windows OpenSSH rejects.
     identity.touch(exist_ok=False)
@@ -339,8 +366,23 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False):
     empty.touch()
     target = {"host": "127.0.0.1", "port": port, "user": "fixture", "private_key_path": str(identity)}
     profiles = Path(cwd, "SSH profiles.json")
-    profiles.write_text(json.dumps({"system": {"target": target, "known_hosts_path": str(hosts)},
-                                    "pinned": {"target": native}}), encoding="utf-8")
+    entries = {"system": {"target": target, "known_hosts_path": str(hosts)}, "pinned": {"target": native}}
+    if not sftp:
+        ROTATING_ALIAS = rotating_alias
+        store(ROTATING_ALIAS, "fixture", PASSWORD)
+        pem = Path(cwd, "rotation.pem")
+        KEY.write_private_key_file(str(Path(cwd, "fixture.pem")))
+        entries.update({
+            "rotating": {"target": dict(native, credential=ROTATING_ALIAS)},
+            "key": {"target": {**{k: v for k, v in native.items() if k != "credential"},
+                               "user": "fixture", "private_key_path": str(pem)}},
+            "bad-pin": {"target": dict(native, host_key_sha256="0" * 64)},
+            "other-user": {"target": dict(native, user="different")},
+            "direct": {"target": native, "proxy": "direct"},
+            "jump": {"target": native, "route": "jump", "bastion": native},
+            "bad-jump": {"target": native, "route": "jump", "bastion": dict(native, host_key_sha256="0" * 64)},
+        })
+    profiles.write_text(json.dumps(entries), encoding="utf-8")
     args = [str(driver.resolve()), "--ssh-loopback", str(binary.resolve()), json.dumps(target),
             json.dumps(str(hosts)), json.dumps(str(empty)), json.dumps(str(profiles))]
     if sftp:
@@ -348,11 +390,34 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False):
     if pilot:
         args.append("--pilot")
     budget()
+    SERVER_HASHES.clear()
     process = subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW,
-                               stdout=sys.stdout, stderr=sys.stderr)
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, encoding="utf-8", errors="replace")
     PROCESSES.append(process)
     print(f"SSH driver pid={process.pid} parent={os.getpid()} started={time.time()} args={args}", flush=True)
-    if process.wait(timeout=min(45, DEADLINE - time.monotonic())):
+    try:
+        child_stdout, child_stderr = process.communicate(
+            timeout=min(95 if sftp else 45, DEADLINE - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        process.kill()
+        child_stdout, child_stderr = process.communicate(timeout=3)
+        raise RuntimeError("native OpenSSH loopback driver timed out")
+    print(child_stdout, end="", flush=True)
+    print(child_stderr, end="", file=sys.stderr, flush=True)
+    probe_hashes = {}
+    for line in child_stdout.splitlines():
+        match = re.search(r"Handshake hash sample (\d+): ([0-9a-f]+)", line)
+        if not match:
+            match = re.search(r"Handshake sample (\d+):.*?hash=([0-9a-f]+)", line)
+        if match:
+            probe_hashes[int(match.group(1))] = match.group(2)
+    print(f"Paramiko exchange hashes={len(SERVER_HASHES)} client failure hashes={len(probe_hashes)}", flush=True)
+    for sample, client_hash in sorted(probe_hashes.items()):
+        server_hash = SERVER_HASHES[sample - 1] if sample <= len(SERVER_HASHES) else ""
+        print(f"Paramiko exchange hash sample {sample} matches client={server_hash == client_hash} "
+              f"server_prefix={server_hash[:16]} client_prefix={client_hash[:16]}", flush=True)
+    if process.returncode:
         raise RuntimeError("native OpenSSH loopback driver failed")
 
 
@@ -459,7 +524,7 @@ def main():
             client.close()
             check("MCP session shuts down cleanly", client.process.returncode == 0)
             if options.openssh_driver:
-                openssh_fixture(options.openssh_driver, options.binary, cwd, port, options.pilot, target)
+                openssh_fixture(options.openssh_driver, options.binary, cwd, port, options.pilot, target, rotating_alias=aliases[1])
         finally:
             STOP.set()
             listener.close()

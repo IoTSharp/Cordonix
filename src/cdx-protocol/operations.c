@@ -1873,7 +1873,7 @@ void cdx_call_with_session(const char *operation, const cdx_json *request, int a
     if (!strcmp(operation, "current_time")) { current_time(request, arguments, output); return; }
     if (!strcmp(operation, "execute_program")) { (void)cdx_execute_program_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "ssh")) { cdx_ssh_session_call(ssh, request, arguments, cancellation, output); return; }
-    if (!strcmp(operation, "sftp")) { cdx_sftp_call(request, arguments, cancellation, output); return; }
+    if (!strcmp(operation, "sftp")) { cdx_sftp_session_call(ssh, request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "http")) { cdx_http_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "serial")) { cdx_serial_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "network")) { cdx_network_call(request, arguments, cancellation, output); return; }

@@ -10,11 +10,20 @@
 - Windows MCP sessions can create, list, get, check and close up to four
   loopback forwards through native SSH or system OpenSSH. Both accept
   concurrent connections. OpenSSH startup checks the listener's owner.
-- OpenSSH SFTP supports inline operations, single files and recursive
-  directory transfers with exclusive creation and byte verification.
-  Limits are 8 MiB per file and 64 MiB per tree.
+- Windows MCP `ssh` execution and `sftp` accept `reuse_ms` for a single
+  idle native direct or jump connection. Each operation opens its own
+  channel. The result reports `connection_reused` and `connection_retained`.
+- WinCNG in-memory PEM handling checks for complete markers and returns
+  decoded buffers to the session allocator during key authentication.
+- OpenSSH SFTP streams files and recursive trees up to 64 MiB using 32 KiB
+  blocks. Uploads use exclusive creation and readback. Downloads verify
+  the flushed temporary file against a second read before publication.
 - Native SSH reports handshake duration, nonblocking call count and negotiated
   methods. Direct handshakes use socket readiness under the request deadline.
+- Fixed intermittent Windows native ECDH host-signature failures. The WinCNG
+  adapter now trims leading zero bytes from the fixed-width shared secret
+  before libssh2 creates the SSH mpint exchange value. The local fixture
+  completed 512 independent native handshakes after the fix.
 
 ## 0.10.0 - 2026-12-26
 

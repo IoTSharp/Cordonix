@@ -1,14 +1,12 @@
 #include "ssh_client.h"
 #include "sftp_tree.h"
-#include "cdx/create_file.h"
+#include "sftp_local.h"
+#include "file_ops_internal.h"
 #include "cdx/filesystem.h"
 #include "../cdx-workspace/document_internal.h"
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
-#include <time.h>
-#include <errno.h>
-#else
+#ifdef _WIN32
 int cdx_sftp_validate_paths(const cdx_sftp_options *);
 #endif
 
@@ -23,21 +21,23 @@ typedef struct sftp_stream {
     const cdx_sftp_options *options;
     cdx_ssh_result *result;
     cdx_sftp_tree *tree;
-    unsigned char frame[262148], handle[256];
+    unsigned char frame[262148], handle[256], check[CHUNK];
     size_t used, handle_size, position, pending, length;
-    unsigned char *file;
+    cdx_sftp_local local;
+    cdx_path_char *path;
+    cdx_cancel_handle cancellation;
+    uint64_t deadline;
     uint32_t id;
     int op, writing, download, verify, done, missing;
 } sftp_stream;
 
-static uint64_t now_ms(void) {
-#ifdef _WIN32
-    return GetTickCount64();
-#else
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
-    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
-#endif
+_Static_assert(sizeof(sftp_stream) <= 300u * 1024u, "OpenSSH SFTP packet and file buffers exceed 300 KiB");
+
+static int local_error(sftp_stream *s, const char *status, const char *message) {
+    s->result->status = status;
+    s->result->message = message;
+    s->done = 1;
+    return 0;
 }
 
 static uint32_t u32(const unsigned char *p) {
@@ -60,7 +60,9 @@ static unsigned char *put_string(unsigned char *p, const void *data, size_t size
 static int send_request(sftp_stream *s, int op) {
     const cdx_sftp_options *o = s->options;
     unsigned char *p = s->frame + 4;
-    if (s->id >= 65536u) return 0;
+    const char *stop = cdx_file_checkpoint(s->cancellation, s->deadline);
+    if (stop) return local_error(s, stop, "SFTP interrupted before next packet");
+    if (s->id >= 65536u) return local_error(s, "limit_exceeded", "SFTP packet budget reached");
     s->op = op;
     *p++ = (unsigned char)op;
     p = put32(p, op == INIT ? 3u : ++s->id);
@@ -81,8 +83,14 @@ static int send_request(sftp_stream *s, int op) {
             p = put32(p, (uint32_t)offset);
             s->pending = s->length - s->position;
             if (s->pending > CHUNK) s->pending = CHUNK;
-            if (op == WRITE) p = put_string(p, (o->local_path ? s->file : o->data) + s->position, s->pending);
-            else {
+            if (op == WRITE && o->local_path) {
+                p = put32(p, (uint32_t)s->pending);
+                if (!cdx_sftp_local_read(&s->local, p, s->pending))
+                    return local_error(s, "io_error", "Cannot read the next local upload block");
+                p += s->pending;
+            } else if (op == WRITE) {
+                p = put_string(p, o->data + s->position, s->pending);
+            } else {
                 /* A whole-file read must also observe EOF at the expected length. */
                 if (!s->pending) s->pending = 1;
                 p = put32(p, (uint32_t)s->pending);
@@ -116,7 +124,32 @@ static int difference(sftp_stream *s, const char *kind) {
     return finish(s, "mismatch", "File contents or metadata differ");
 }
 
-static void publish_download(sftp_stream *, const cdx_path_char *, cdx_cancel_handle, uint64_t);
+static int open_source(sftp_stream *s, const cdx_path_char *path) {
+    uint64_t size = 0;
+    const char *error = cdx_sftp_local_open(&s->local, path, 0, &size);
+    if (error) {
+        if (!s->tree && s->verify && !strcmp(error, "not_found")) { s->missing = 1; return 1; }
+        return local_error(s, error, "Cannot open a regular local source. Directories require recursive=true");
+    }
+    if (size > CDX_BINARY_MAX_BYTES) return local_error(s, "too_large", "OpenSSH path transfers are limited to 64 MiB");
+    if (s->tree && size != s->length) return local_error(s, "file_changed", "Local size changed after enumeration");
+    s->length = (size_t)size;
+    return 1;
+}
+
+static int finish_local(sftp_stream *s) {
+    cdx_ssh_result *r = s->result;
+    const char *stop = cdx_file_checkpoint(s->cancellation, s->deadline);
+    const char *error = cdx_sftp_local_close(&s->local, !stop, &r->cleanup_complete);
+    if (error || stop) {
+        r->stage = s->download ? "local_publish" : "local_verify";
+        r->comparison_complete = r->matches = 0;
+        if (!s->tree) r->files_verified = r->verified_bytes = 0;
+        return finish(s, stop ? stop : error, s->download ? "Cannot publish the verified download to a new path" :
+                      "Local source verification could not be completed");
+    }
+    return 1;
+}
 
 static int tree_next(sftp_stream *s) {
     cdx_sftp_tree *t = s->tree;
@@ -166,15 +199,7 @@ static int tree_next(sftp_stream *s) {
         s->writing = t->upload;
         s->verify = !t->upload && !t->download;
         s->length = (size_t)item->size;
-        if (!t->download) {
-            cdx_file_version version;
-            if (!cdx_read_file_bounded(t->path, &s->file, &s->length, &version, CDX_DOCUMENT_MAX_BYTES,
-                    t->deadline, t->request->cancellation)) {
-                if (!cdx_tree_live(t)) return 0;
-                return finish(s, "io_error", "Cannot read a regular file from the local tree");
-            }
-            if (s->length != item->size) return finish(s, "file_changed", "Local file changed after enumeration");
-        }
+        if (!t->download && !open_source(s, t->path)) return 0;
         return send_request(s, t->upload ? OPEN : LSTAT);
     }
     return 0;
@@ -254,13 +279,14 @@ static int attributes(sftp_stream *s, const unsigned char *p, size_t n) {
     if ((flags & 5u) != 5u || (r->file_permissions & 0170000u) != 0100000u)
         return finish(s, "not_supported", "OpenSSH path transfers require a regular file with size and permissions");
     if (s->missing) return difference(s, "remote_only");
-    if (r->file_size > CDX_DOCUMENT_MAX_BYTES)
-        return finish(s, "too_large", "OpenSSH path transfers are limited to 8 MiB");
+    if (r->file_size > CDX_BINARY_MAX_BYTES)
+        return finish(s, "too_large", "OpenSSH path transfers are limited to 64 MiB");
     if (s->tree && r->file_size != s->length) return difference(s, "size");
     if (s->download && !s->verify) {
         s->length = (size_t)r->file_size;
-        s->file = malloc(s->length + 1u);
-        if (!s->file) return finish(s, "execution_error", "Cannot allocate file buffer");
+        const cdx_path_char *path = s->tree ? s->tree->path : s->path;
+        const char *error = cdx_sftp_local_open(&s->local, path, 1, NULL);
+        if (error) return finish(s, error, "Cannot create a new local download");
     } else if (r->file_size != s->length) return difference(s, "size");
     return send_request(s, OPEN);
 }
@@ -311,21 +337,20 @@ static int handle_reply(sftp_stream *s, int type, const unsigned char *p, size_t
         if (s->op != CLOSE) return 0;
         if (o->local_path) {
             if (!s->verify) {
+                if (!cdx_sftp_local_rewind(&s->local, s->length))
+                    return finish(s, "io_error", "Cannot flush or rewind file for SFTP verification");
+                r->stage = "sftp_verify";
                 s->writing = 0;
                 s->verify = 1;
                 s->position = 0;
                 return send_request(s, LSTAT);
             }
+            /* Single downloads wait for the child to finish before publication. */
+            if ((s->tree || !s->download) && !finish_local(s)) return 0;
             if (s->tree) {
                 cdx_sftp_tree *tree = s->tree;
-                if (tree->download) {
-                    publish_download(s, tree->path, tree->request->cancellation, tree->deadline);
-                    if (!strcmp(r->stage, "local_publish")) return 0;
-                }
                 ++r->files_verified;
                 r->verified_bytes += s->length;
-                free(s->file);
-                s->file = NULL;
                 ++tree->index;
                 return tree_next(s);
             }
@@ -348,9 +373,14 @@ static int handle_reply(sftp_stream *s, int type, const unsigned char *p, size_t
     if (type != DATA || s->op != READ || !n || n > s->pending) return 0;
     if (n > s->length - s->position) return difference(s, "size");
     if (s->verify) {
-        if (memcmp(s->file + s->position, p, n)) return difference(s, "content");
+        if (!cdx_sftp_local_read(&s->local, s->check, n))
+            return local_error(s, "io_error", "Cannot read local block for verification");
+        if (memcmp(s->check, p, n)) return difference(s, "content");
     } else {
-        memcpy((o->local_path ? s->file : r->stdout_data) + s->position, p, n);
+        if (o->local_path) {
+            if (!cdx_sftp_local_write(&s->local, p, n))
+                return local_error(s, "io_error", "Cannot write temporary download block");
+        } else memcpy(r->stdout_data + s->position, p, n);
         r->transferred_bytes += n;
         if (!o->local_path) r->stdout_size += n;
     }
@@ -378,12 +408,11 @@ static int unsafe_path(const char *path) {
         strchr(path, 96) || strstr(path, "$(") || strstr(path, "$" "{");
 }
 
-static int prepare_stream(sftp_stream *s, cdx_path_char **local, uint64_t deadline, const cdx_ssh_request *request) {
+static int prepare_stream(sftp_stream *s, const cdx_ssh_request *request) {
     cdx_cancel_handle cancel = request->cancellation;
     const cdx_sftp_options *o = s->options;
     cdx_ssh_result *r = s->result;
     const char *action = o->operation;
-    cdx_file_version version;
     cdx_path_char *raw;
     r->message = "Invalid OpenSSH SFTP action or path. Writes require allow_write=true";
     if (!action || unsafe_path(o->path)) return 0;
@@ -401,34 +430,14 @@ static int prepare_stream(sftp_stream *s, cdx_path_char **local, uint64_t deadli
 #endif
         raw = cdx_ssh_path(o->local_path);
         if (!raw) return 0;
-        if (cdx_fs_normalize_path(raw, cancel, local, NULL) != CDX_FS_OK) { free(raw); return 0; }
+        if (cdx_fs_normalize_path(raw, cancel, &s->path, NULL) != CDX_FS_OK) { free(raw); return 0; }
         free(raw);
         s->verify = !strcmp(action, "compare");
         if (o->recursive) {
             s->tree = malloc(sizeof(*s->tree));
             if (!s->tree) { r->status = "execution_error"; r->message = "Cannot allocate directory lists"; return 0; }
-            if (!cdx_tree_start(s->tree, request, r, deadline)) return 0;
-        } else if (!s->download && !cdx_read_file_bounded(*local, &s->file, &s->length, &version,
-                CDX_DOCUMENT_MAX_BYTES, deadline, cancel)) {
-#ifdef _WIN32
-            DWORD error = GetLastError();
-            s->missing = s->verify && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
-#else
-            s->missing = s->verify && errno == ENOENT;
-#endif
-            if (!s->missing) {
-                cdx_fs_request query = {0};
-                cdx_fs_result info = {0};
-                query.path = *local;
-                query.cancellation = cancel;
-                int directory = cdx_fs_query(&query, &info) == CDX_FS_OK && info.kind == CDX_FS_DIRECTORY;
-                cdx_fs_result_free(&info);
-                if (directory) { r->message = "Use recursive=true for directory operations"; return 0; }
-                r->status = now_ms() >= deadline ? "timed_out" : "io_error";
-                r->message = "Cannot read a regular local file within 8 MiB";
-                return 0;
-            }
-        }
+            if (!cdx_tree_start(s->tree, request, r, s->deadline)) return 0;
+        } else if (!s->download && !open_source(s, s->path)) return 0;
     } else if (!strcmp(action, "read")) {
         if (!o->read_bytes || o->read_bytes > CDX_SSH_MAX_OUTPUT || o->offset > 9007199254740991ull) return 0;
         s->length = o->read_bytes;
@@ -442,35 +451,20 @@ static int prepare_stream(sftp_stream *s, cdx_path_char **local, uint64_t deadli
     return send_request(s, INIT);
 }
 
-static void publish_download(sftp_stream *s, const cdx_path_char *path, cdx_cancel_handle cancel, uint64_t deadline) {
-    cdx_ssh_result *r = s->result;
-    cdx_create_result created = {0};
-    cdx_create_status status;
-    created.cleanup_complete = 1;
-    status = cdx_create_publish_until(path, s->file, s->length, cancel, &created, deadline);
-    if (!created.cleanup_complete) r->cleanup_complete = 0;
-    if (status != CDX_CREATE_OK) {
-        r->status = cdx_create_status_name(status);
-        r->stage = "local_publish";
-        r->message = "Could not publish the verified download to a new local path";
-        r->comparison_complete = r->matches = 0;
-        r->files_verified = r->verified_bytes = 0;
-    }
-}
-
 void cdx_openssh_sftp(const cdx_ssh_request *request, const char *const *args, size_t count,
                       cdx_exec_request *process, cdx_ssh_result *result) {
-    uint64_t started = now_ms(), deadline = started + request->timeout_ms, now;
+    uint64_t started = cdx_file_clock_ms(), deadline = started + request->timeout_ms, now;
     sftp_stream *s = calloc(1, sizeof(*s));
     cdx_exec_result client;
-    cdx_path_char *local = NULL;
     if (!s) { result->status = "execution_error"; result->message = "Cannot allocate SFTP stream"; return; }
     s->options = request->sftp;
     s->result = result;
+    s->deadline = deadline;
+    s->cancellation = request->cancellation;
     if (request->require_root || (request->script && *request->script) ||
         s->options->read_bytes > request->output_limit_bytes ||
-        !prepare_stream(s, &local, deadline, request)) goto done;
-    now = now_ms();
+        !prepare_stream(s, request)) goto done;
+    now = cdx_file_clock_ms();
     if (now >= deadline) { result->status = "timed_out"; result->message = "SFTP deadline reached"; goto done; }
     process->timeout_ms = (uint32_t)(deadline - now);
     result->stage = "sftp";
@@ -478,7 +472,7 @@ void cdx_openssh_sftp(const cdx_ssh_request *request, const char *const *args, s
     result->message = "Missing or malformed SFTP v3 reply";
     cdx_result_init(&client);
     cdx_openssh_run(args, count, process, &client, &s->exchange);
-    result->cleanup_complete = client.cleanup_complete;
+    result->cleanup_complete = result->cleanup_complete && client.cleanup_complete;
     result->stderr_data = client.stderr_bytes.data;
     result->stderr_size = client.stderr_bytes.size;
     client.stderr_bytes.data = NULL;
@@ -495,13 +489,13 @@ void cdx_openssh_sftp(const cdx_ssh_request *request, const char *const *args, s
         if (!result->target_authenticated) result->stage = "openssh";
         result->comparison_complete = result->matches = 0;
     } else if (!s->tree && s->done && s->download && result->matches) {
-        publish_download(s, local, request->cancellation, deadline);
+        (void)finish_local(s);
     }
     cdx_result_free(&client);
 done:
-    result->elapsed_ms = now_ms() - started;
-    free(local);
+    (void)cdx_sftp_local_close(&s->local, 0, &result->cleanup_complete);
+    result->elapsed_ms = cdx_file_clock_ms() - started;
+    free(s->path);
     cdx_tree_free(s->tree);
-    free(s->file);
     free(s);
 }

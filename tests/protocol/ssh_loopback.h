@@ -163,7 +163,18 @@ static void system_listener_cases(wire_client *client, const char *target, const
 static void handshake_samples(wire_client *client, const char *target, int pilot) {
     cdx_json_output args;
     unsigned int completed = 0, failed = 0, count = pilot ? 1u : 64u;
-    ULONGLONG end = GetTickCount64() + 20000u;
+    char count_text[16];
+    DWORD count_length;
+    if (!pilot) {
+        count_length = GetEnvironmentVariableA("CDX_SSH_PROBE_COUNT", count_text, sizeof(count_text));
+        if (count_length && count_length < sizeof(count_text)) {
+            char *end_text = NULL;
+            unsigned long requested = strtoul(count_text, &end_text, 10);
+            if (end_text && *end_text == 0 && requested >= 1u && requested <= 512u)
+                count = (unsigned int)requested;
+        }
+    }
+    ULONGLONG end = GetTickCount64() + 35000u;
     cdx_json_output_init(&args);
     cdx_json_raw(&args, "{\"action\":\"probe\",\"proxy\":\"direct\",\"timeout_ms\":1800,\"target\":");
     cdx_json_raw(&args, target); cdx_json_raw(&args, "}");
@@ -173,17 +184,28 @@ static void handshake_samples(wire_client *client, const char *target, int pilot
         int kex = cdx_json_get(&data, 0, "kex_method"), host = cdx_json_get(&data, 0, "host_key_method");
         int ms = cdx_json_get(&data, 0, "handshake_ms"), calls = cdx_json_get(&data, 0, "handshake_calls");
         int rc = cdx_json_get(&data, 0, "libssh2_error");
+        int detail = cdx_json_get(&data, 0, "libssh2_message");
+        int cng_api = cdx_json_get(&data, 0, "cng_api");
+        int cng_status = cdx_json_get(&data, 0, "cng_status");
+        int negotiation = cdx_json_get(&data, 0, "libssh2_negotiation");
+        int exchange_hash = cdx_json_get(&data, 0, "libssh2_exchange_hash");
         ok = ok && string_is(&data, 0, "status", "completed") && bool_is(&data, "cleanup_complete", 1) &&
             bool_is(&data, "target_authenticated", 0) && string_is(&data, 0, "remote_outcome", "not_run") &&
             kex >= 0 && data.nodes[kex].string && host >= 0 && data.nodes[host].string &&
             ms >= 0 && calls >= 0 && data.nodes[calls].number >= 1;
         if (ok) ++completed; else ++failed;
         if (!ok || !(i % 16u))
-            printf("Handshake sample %u: kex=%s host=%s ms=%.0f calls=%.0f code=%.0f\n", i+1u,
+            printf("Handshake sample %u: kex=%s host=%s ms=%.0f calls=%.0f code=%.0f detail=%s cng=%s/%.0f negotiation=%s\n", i+1u,
                 kex >= 0 && data.nodes[kex].string ? data.nodes[kex].string : "none",
                 host >= 0 && data.nodes[host].string ? data.nodes[host].string : "none",
                 ms >= 0 ? data.nodes[ms].number : 0, calls >= 0 ? data.nodes[calls].number : 0,
-                rc >= 0 ? data.nodes[rc].number : 0);
+                rc >= 0 ? data.nodes[rc].number : 0,
+                detail >= 0 && data.nodes[detail].type == CDX_JSON_STRING ? data.nodes[detail].string : "none",
+                cng_api >= 0 && data.nodes[cng_api].type == CDX_JSON_STRING ? data.nodes[cng_api].string : "none",
+                cng_status >= 0 && data.nodes[cng_status].type == CDX_JSON_NUMBER ? data.nodes[cng_status].number : 0,
+                negotiation >= 0 && data.nodes[negotiation].type == CDX_JSON_STRING ? data.nodes[negotiation].string : "none");
+        if (exchange_hash >= 0 && data.nodes[exchange_hash].type == CDX_JSON_STRING)
+            printf("Handshake hash sample %u: %s\n", i + 1u, data.nodes[exchange_hash].string);
         cdx_json_free(&data);
         Sleep(15);
     }
@@ -275,6 +297,107 @@ static void tunnel_loopback(wire_client *client, const char *target, const char 
     }
 }
 
+static int observed_close(const wchar_t *marker) {
+    for (unsigned i = 0; i < 55u && GetTickCount64() < deadline; ++i) {
+        if (GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES) return 1;
+        Sleep(50);
+    }
+    return 0;
+}
+
+static int reuse_request(wire_client *client, const char *profiles, const char *name, const char *script,
+                         const char *status, int reused, unsigned *auth, unsigned *channel) {
+    cdx_json_output args;
+    cdx_json data = {0};
+    int ok, complete = !strcmp(status, "completed");
+    int uncertain = !strcmp(status, "connection_error") || !strcmp(status, "timed_out") || !strcmp(status, "cancelled");
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"action\":\"execute\",\"profiles_path\":"); cdx_json_raw(&args, profiles);
+    cdx_json_raw(&args, ",\"profile\":"); cdx_json_quote(&args, name, strlen(name));
+    cdx_json_raw(&args, ",\"script\":"); cdx_json_quote(&args, script, strlen(script));
+    cdx_json_raw(&args, strstr(script, "observe expiry") ? ",\"reuse_ms\":1000" : ",\"reuse_ms\":15000");
+    cdx_json_raw(&args, !strcmp(status, "timed_out") ? ",\"timeout_ms\":450}" : ",\"timeout_ms\":3500}");
+    if (!strcmp(status, "cancelled")) {
+        static const char cancel[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":881}}\n";
+        cdx_json response = {0};
+        ok = !args.failed && wire_tool_send(client, "ssh", args.data, 881);
+        Sleep(300);
+        ok = ok && wire_send(client, cancel, sizeof(cancel) - 1u) && wire_read(client, &response) &&
+            number_is(&response, "id", 881) && wire_tool_data(&response, &data);
+        cdx_json_free(&response);
+    } else ok = !args.failed && tool_call(client, "ssh", args.data, total + 2u, &data);
+    ok = ok && string_is(&data, 0, "status", status) && bool_is(&data, "connection_reused", reused) &&
+        bool_is(&data, "connection_retained", complete) && bool_is(&data, "cleanup_complete", 1) &&
+        string_is(&data, 0, "remote_outcome", complete ? "known" : uncertain ? "unknown" : "not_run") &&
+        (!reused || (number_is(&data, "handshake_calls", 0) && bool_is(&data, "target_ssh_verified", 1) &&
+                     bool_is(&data, "target_authenticated", 1)));
+    if (ok && auth) {
+        int out = cdx_json_get(&data, 0, "stdout");
+        ok = out >= 0 && data.nodes[out].string && sscanf_s(data.nodes[out].string, "%u-%u", auth, channel) == 2;
+    }
+    if (!ok) {
+        int state = cdx_json_get(&data, 0, "status"), stage = cdx_json_get(&data, 0, "stage");
+        int left = cdx_json_get(&data, 0, "session_allocations_remaining");
+        fprintf(stderr, "Reuse %s expected %s, received %s at %s (retained %d, reused %d, remaining %.0f)\n", name, status,
+            state >= 0 ? data.nodes[state].string : "none", stage >= 0 ? data.nodes[stage].string : "none",
+            bool_is(&data, "connection_retained", 1), bool_is(&data, "connection_reused", 1),
+            left >= 0 ? data.nodes[left].number : -1.0);
+    }
+    cdx_json_free(&data);
+    cdx_json_output_free(&args);
+    return ok;
+}
+
+static void reuse_loopback(wire_client *client, const char *profiles, int pilot) {
+    const char *inspect = "printf %s-%s $CDX_AUTH $CDX_CHANNEL\n";
+    unsigned first = 0, second = 0, a = 0, b = 0;
+    record("Server observes one password authentication and distinct SSH channels",
+        reuse_request(client, profiles, "pinned", inspect, "completed", 0, &first, &a) &&
+        reuse_request(client, profiles, "pinned", inspect, "completed", 1, &second, &b) &&
+        first && first == second && a != b);
+    if (!pilot && passed == total) {
+        record("Changing only the user cannot borrow a login",
+            reuse_request(client, profiles, "other-user", "true\n", "authentication_failed", 0, NULL, NULL));
+        record("Updating the same Generic Credential alias invalidates its login",
+            reuse_request(client, profiles, "rotating", "# rotate fixture credential\ntrue\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "rotating", "true\n", "authentication_failed", 0, NULL, NULL));
+        record("A different target pin requires host verification",
+            reuse_request(client, profiles, "pinned", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "bad-pin", "true\n", "host_key_mismatch", 0, NULL, NULL));
+        record("Proxy policy and jump route each open a fresh connection",
+            reuse_request(client, profiles, "pinned", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "direct", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "jump", inspect, "completed", 0, &first, &a) &&
+            reuse_request(client, profiles, "jump", inspect, "completed", 1, &second, &b) &&
+            first && first == second && a != b);
+        record("A changed bastion pin cannot reuse a jump",
+            reuse_request(client, profiles, "bad-jump", "true\n", "host_key_mismatch", 0, NULL, NULL));
+        record("Replacing key bytes at the same fixture path invalidates the connection",
+            CopyFileW(L"fixture.pem", L"rotation.pem", TRUE) &&
+            reuse_request(client, profiles, "key", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "key", "true\n", "completed", 1, NULL, NULL) &&
+            sftp_create(L"replacement.pem", "invalid", 7) &&
+            MoveFileExW(L"replacement.pem", L"rotation.pem", MOVEFILE_REPLACE_EXISTING) &&
+            reuse_request(client, profiles, "key", "true\n", "authentication_failed", 0, NULL, NULL));
+        record("Idle expiry closes the server transport before the next request",
+            reuse_request(client, profiles, "pinned", "# observe expiry\ntrue\n", "completed", 0, NULL, NULL) &&
+            observed_close(L"expiry.closed"));
+        record("Timeout after dispatch discards the connection",
+            reuse_request(client, profiles, "pinned", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "pinned", "sleep 2\n", "timed_out", 1, NULL, NULL));
+        record("MCP cancellation after dispatch discards the connection",
+            reuse_request(client, profiles, "pinned", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "pinned", "sleep 2\n", "cancelled", 1, NULL, NULL));
+        record("Disconnect after a write stays unknown with one observed mutation",
+            reuse_request(client, profiles, "pinned", "true\n", "completed", 0, NULL, NULL) &&
+            reuse_request(client, profiles, "pinned", "# lose response\nprintf X >> executed\n", "connection_error", 1, NULL, NULL) &&
+            file_equals(L"executed", "X"));
+    }
+    record("Leave a verified connection idle for shutdown",
+        reuse_request(client, profiles, "pinned", "# observe shutdown\ntrue\n", "completed", pilot, NULL, NULL));
+    printf("SSH peer evidence: authentication events %u/%u, channels %u/%u\n", first, second, a, b);
+}
+
 static int ssh_loopback(const char *program, const char *target, const char *hosts, const char *empty, const char *profiles, int pilot) {
     wire_client client;
     cdx_json data = {0};
@@ -282,6 +405,12 @@ static int ssh_loopback(const char *program, const char *target, const char *hos
     deadline = GetTickCount64() + 40000;
     record("Start SSH MCP client", initialize_client(&client, program));
     if (passed != total) { wire_stop(&client); return 1; }
+    if (GetEnvironmentVariableA("CDX_SSH_PROBE_ONLY", NULL, 0)) {
+        handshake_samples(&client, target, pilot);
+        record("Stop SSH MCP client", wire_stop(&client));
+        printf("OpenSSH checks passed %u/%u\n", passed, total);
+        return passed == total ? 0 : 1;
+    }
     valid = openssh_call(&client, target, hosts,
         "\"script\":\"printf '%s' '中文 $(literal)'; printf 'err' >&2; exit 7\\n\",\"timeout_ms\":6000",
         "failed", "known", &data);
@@ -347,7 +476,9 @@ static int ssh_loopback(const char *program, const char *target, const char *hos
     }
     if (passed == total && (pilot || GetEnvironmentVariableW(L"CDX_SSH_PROBE_SAMPLES", NULL, 0)))
         handshake_samples(&client, target, pilot);
+    if (passed == total) reuse_loopback(&client, profiles, pilot);
     record("Stop SSH MCP client", wire_stop(&client));
+    if (passed == total) record("Server observes retained transport close on MCP shutdown", observed_close(L"shutdown.closed"));
     printf("OpenSSH checks passed %u/%u\n", passed, total);
     return passed == total ? 0 : 1;
 }

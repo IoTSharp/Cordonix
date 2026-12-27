@@ -74,8 +74,8 @@ static int metadata(cdx_sftp_tree *tree, cdx_tree_list *list, cdx_tree_item *ite
                     int directory, uint64_t size) {
     if (!item->depth && !directory)
         return fail(tree, "validation_error", "Recursive transfers require a directory root");
-    if (!directory && (size > CDX_DOCUMENT_MAX_BYTES || size > CDX_BINARY_MAX_BYTES - list->bytes))
-        return fail(tree, "too_large", "OpenSSH allows 8 MiB per file and 64 MiB per tree");
+    if (!directory && size > CDX_BINARY_MAX_BYTES - list->bytes)
+        return fail(tree, "too_large", "OpenSSH allows 64 MiB per tree");
     item->directory = directory;
     item->size = directory ? 0 : size;
     list->bytes += item->size;

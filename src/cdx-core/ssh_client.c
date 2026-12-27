@@ -38,6 +38,7 @@ static int literal_file(const char *path) {
 static const char *openssh_error(const cdx_ssh_request *request) {
     const cdx_ssh_endpoint *target = &request->target;
     const cdx_ssh_forward *f = request->forward;
+    if (request->reuse_ms) return "Connection reuse requires native Windows SSH";
     if (f && (request->sftp || supplied(request->script) || request->require_root ||
         !valid_name(f->remote_host, 253u, 1) || !f->remote_port || f->remote_port > 65535u ||
         f->local_port > 65535u || f->ttl_ms < 1000u || f->ttl_ms > 1800000u))

@@ -104,11 +104,11 @@ static int wire_send(wire_client *client, const char *text, size_t length) {
     return length <= 16384 && GetTickCount64() < deadline && WriteFile(client->input, text, (DWORD)length, &written, NULL) && written == length;
 }
 
-static int wire_read(wire_client *client, cdx_json *json) {
+static int wire_read_with_timeout(wire_client *client, cdx_json *json, DWORD timeout) {
     char bytes[4096];
     cdx_json_output frame;
     int valid = 0;
-    ULONGLONG local_deadline = GetTickCount64() + 4000;
+    ULONGLONG local_deadline = GetTickCount64() + timeout;
     memset(json, 0, sizeof(*json));
     cdx_json_output_init(&frame);
     /* Embedded JSON can expand 128 KiB of SSH output. Leave the next frame in the pipe. */
@@ -126,6 +126,10 @@ static int wire_read(wire_client *client, cdx_json *json) {
     }
     cdx_json_output_free(&frame);
     return valid;
+}
+
+static int wire_read(wire_client *client, cdx_json *json) {
+    return wire_read_with_timeout(client, json, 4000);
 }
 #else
 typedef struct process_identity {
@@ -749,6 +753,7 @@ static int sftp_schema(const cdx_json *json, int schema) {
     if (!string_is(json, action, "default", "stat") ||
         !string_is(json, cdx_json_get(json, fields, "backend"), "default", "auto") ||
         !string_is(json, cdx_json_get(json, fields, "profile"), "type", "string") ||
+        !string_is(json, cdx_json_get(json, fields, "reuse_ms"), "type", "integer") ||
         !string_is(json, cdx_json_get(json, fields, "local_path"), "type", "string") ||
         !string_is(json, cdx_json_get(json, fields, "recursive"), "type", "boolean") ||
         values < 0 || json->nodes[values].type != CDX_JSON_ARRAY) return 0;
@@ -3411,7 +3416,8 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             }
             if (string_is(&response, tool, "name", "read_files")) read_help = strstr(help, "1..32") && strstr(help, "262144");
             if (string_is(&response, tool, "name", "search_text")) search_help = strstr(help, "stat") != NULL;
-            if (string_is(&response, tool, "name", "sftp")) sftp_fields = sftp_schema(&response, schema);
+            if (string_is(&response, tool, "name", "sftp"))
+                sftp_fields = sftp_schema(&response, schema) && strstr(help, "64 MiB per file or tree");
             if (string_is(&response, tool, "name", "ssh")) {
                 int properties = cdx_json_get(&response, schema, "properties");
                 int backend = cdx_json_get(&response, properties, "backend");
@@ -3424,6 +3430,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
                     response.nodes[second].type == CDX_JSON_STRING && !strcmp(response.nodes[second].string, "native") &&
                     response.nodes[third].type == CDX_JSON_STRING && !strcmp(response.nodes[third].string, "openssh") &&
                     string_is(&response, cdx_json_get(&response, properties, "profile"), "type", "string") &&
+                    string_is(&response, cdx_json_get(&response, properties, "reuse_ms"), "type", "integer") &&
                     string_is(&response, cdx_json_get(&response, properties, "tunnel_id"), "type", "string") &&
                     string_is(&response, cdx_json_get(&response, properties, "known_hosts_path"), "type", "string");
             }
@@ -3620,6 +3627,16 @@ static void ssh_cases(wire_client *client) {
     cdx_json_free(&data);
     valid = tool_call(client, "ssh", "{\"profile\":\"lab\",\"target\":{\"host\":\"127.0.0.1\"}}", 1929, &data);
     record("A profile cannot be redirected to a different target", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\"},\"reuse_ms\":2000}", 1930, &data);
+    record("Probes cannot consume a retained login", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "sftp", "{\"target\":{\"host\":\"alias\"},\"path\":\"/file\",\"reuse_ms\":2000}", 1931, &data);
+    record("OpenSSH never accepts native connection reuse", valid && string_is(&data, 0, "status", "validation_error"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"action\":\"execute\",\"target\":{\"host\":\"127.0.0.1\"},"
+        "\"script\":\"true\\n\",\"reuse_ms\":999}", 1932, &data);
+    record("Invalid reuse lifetime fails before dispatch", valid && string_is(&data, 0, "status", "validation_error"));
     cdx_json_free(&data);
 #ifdef _WIN32
     valid = tool_call(client, "ssh", "{\"action\":\"tunnel_list\"}", 1970, &data);

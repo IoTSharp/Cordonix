@@ -438,8 +438,12 @@ int cdx_ssh_tunnel_close(cdx_ssh_tunnel **slot) {
     return clean;
 }
 
-void cdx_ssh_session_clear(cdx_ssh_session *session) {
+int cdx_ssh_session_clear(cdx_ssh_session *session) {
+    int clean;
     for (size_t i = 0; i < CDX_SSH_MAX_TUNNELS; ++i)
         if (session->slots[i]) SetEvent(session->slots[i]->stop);
-    for (size_t i = 0; i < CDX_SSH_MAX_TUNNELS; ++i) (void)cdx_ssh_tunnel_close(&session->slots[i]);
+    clean = cdx_ssh_session_expire(session, 1);
+    for (size_t i = 0; i < CDX_SSH_MAX_TUNNELS; ++i)
+        if (!cdx_ssh_tunnel_close(&session->slots[i])) clean = 0;
+    return clean;
 }

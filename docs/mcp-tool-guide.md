@@ -299,8 +299,9 @@ build does not change an existing connection.
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
 | Release a memory document | `workspace_close`: `document_id` | Dirty memory requires a successful commit or explicit `discard:true`. |
 | Probe or execute SSH | `ssh` takes `target` or a trusted `profile`. Execution requires `action=execute` and `script`. | `backend=auto` selects Windows native for probes, pins, jump or PTY and OpenSSH for aliases and unpinned key files. |
+| Reuse a verified connection | Windows MCP native `ssh` execute or `sftp` with `reuse_ms` on each call | Direct or jump, one idle connection, 1000–300000 ms. Read `connection_reused` and `connection_retained` separately. |
 | Forward a local port | Windows `ssh` with `action=tunnel_create`, a pinned endpoint or trusted OpenSSH identity, `remote_host` and `remote_port` | Use the same MCP session for `tunnel_list`, `tunnel_get`, `tunnel_check` and `tunnel_close`. Bind is loopback only. Verify the application independently. |
-| Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with `target` or `profile`, remote `path`, absolute `local_path` and `action` | Use `recursive=true` for directories on either backend. OpenSSH up to 8 MiB per file and 64 MiB per tree. Windows native up to 256 MiB. Upload and download require `allow_write=true` and a new destination. |
+| Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with `target` or `profile`, remote `path`, absolute `local_path` and `action` | Use `recursive=true` for directories on either backend. OpenSSH streams up to 64 MiB per file or tree. Windows native supports 256 MiB. Upload and download require `allow_write=true` and a new destination. |
 | Inspect a remote file or send inline bytes | `sftp` with `target` or `profile` and remote `path` | Both backends support `stat`, hex `read` and exclusive `write` with `data_hex` and `allow_write=true`. |
 | Make an HTTP request | `http`: `url` | Windows only. No automatic redirects/cookies/auth; transport success and HTTP status differ. |
 | Exchange TCP/Telnet/MQTT data | `network`: literal IP `host`, `port` | Windows only. Explicit send permission; no application-delivery claim or TLS fallback. |
@@ -365,6 +366,17 @@ authenticated endpoint, and an independently verified host-key pin. A probe
 does not authenticate the target or establish trust by itself. Interactive
 routes require the bastion's pin plus caller-supplied ready/shell prompts and
 selection template; the selected target omits private_key_path/host_key_sha256.
+
+To [reuse a connection](native-ssh.md#reuse-a-verified-connection), first
+check that the connected tool advertises `reuse_ms`. Supply it on each
+eligible call outside the profile. The server reloads the identity and
+trust settings and opens a fresh channel. Unconfirmed dispatch stays
+`unknown` even if local cleanup succeeds.
+
+Native handshake failures include `libssh2_message`,
+`libssh2_negotiation`, and, when applicable, the CNG API name and status.
+The result never includes authentication secrets or raw cryptographic
+packet material.
 
 For SFTP path transfers, check that the connected `sftp` schema includes
 `local_path` and the intended action. Older versions expose only inline

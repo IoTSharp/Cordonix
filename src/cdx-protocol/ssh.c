@@ -273,6 +273,12 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     endpoint(source, connection, "bastion", &request.bastion, strcmp(request.route, "direct") != 0, &valid);
     selected = cdx_ssh_select_backend(&request, &reason);
     openssh = !strcmp(selected, "openssh");
+    if (cdx_json_get(json, arguments, "reuse_ms") >= 0) {
+        request.reuse_ms = number_field(json, arguments, "reuse_ms", 0, 300000u, &valid);
+        request.session = session;
+        if (!session || request.reuse_ms < 1000u || strcmp(selected, "native") ||
+            (!sftp && strcmp(request.action, "execute")) || !strcmp(request.route, "interactive")) valid = 0;
+    }
     if (openssh) {
         object = cdx_json_get(source, connection, "target");
         /* Leave omitted fields to OpenSSH, including a Host alias's nonstandard port. */
@@ -346,6 +352,8 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
         result.status = "validation_error"; result.stage = "validation";
         result.message = profile && connection < 0 ?
             "Use one valid named profile from a trusted UTF-8 profile file, without connection overrides" :
+            cdx_json_get(json, arguments, "reuse_ms") >= 0 ?
+            "Check SSH fields. reuse_ms requires Windows MCP native execute or SFTP, direct or jump, 1000 to 300000 ms" :
             transfer.local_path ?
             "Use path and local_path without data_hex, offset or read_bytes. Upload and download require allow_write=true." :
             sftp ? "Invalid SFTP fields. Only upload, download and compare accept local_path and recursive." :
@@ -375,11 +383,30 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_raw(output, ",\"error_kind\":"); key_type(output, result.error_kind);
     cdx_json_raw(output, ",\"handshake_ms\":"); cdx_json_uint(output, result.handshake_ms);
     cdx_json_raw(output, ",\"handshake_calls\":"); cdx_json_uint(output, result.handshake_calls);
+    cdx_json_raw(output, ",\"connection_reused\":"); cdx_json_raw(output, result.connection_reused ? "true" : "false");
+    cdx_json_raw(output, ",\"connection_retained\":"); cdx_json_raw(output, result.connection_retained ? "true" : "false");
     cdx_json_raw(output, ",\"kex_method\":"); key_type(output, *result.kex_method ? result.kex_method : NULL);
     cdx_json_raw(output, ",\"host_key_method\":"); key_type(output, *result.host_key_method ? result.host_key_method : NULL);
     cdx_json_raw(output, ",\"libssh2_error\":");
     if (result.libssh2_error) {
         cdx_json_raw(output, "-"); cdx_json_uint(output, (unsigned int)-result.libssh2_error);
+    } else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"libssh2_message\":");
+    if (*result.libssh2_message) cdx_json_quote(output, result.libssh2_message, strlen(result.libssh2_message));
+    else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"libssh2_negotiation\":");
+    if (*result.libssh2_negotiation) cdx_json_quote(output, result.libssh2_negotiation, strlen(result.libssh2_negotiation));
+    else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"libssh2_exchange_hash\":");
+    if (*result.libssh2_exchange_hash) cdx_json_quote(output, result.libssh2_exchange_hash, strlen(result.libssh2_exchange_hash));
+    else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"cng_api\":");
+    if (*result.cng_api) cdx_json_quote(output, result.cng_api, strlen(result.cng_api));
+    else cdx_json_raw(output, "null");
+    cdx_json_raw(output, ",\"cng_status\":");
+    if (*result.cng_api) {
+        if (result.cng_status < 0) cdx_json_raw(output, "-");
+        cdx_json_uint(output, (uint32_t)(result.cng_status < 0 ? -(int64_t)result.cng_status : result.cng_status));
     } else cdx_json_raw(output, "null");
     cdx_json_raw(output, ",\"host_key_type\":"); key_type(output, result.host_key_type);
     cdx_json_raw(output, ",\"bastion_host_key_type\":"); key_type(output, result.bastion_host_key_type);
@@ -457,6 +484,10 @@ void cdx_ssh_session_call(cdx_ssh_session *session, const cdx_json *json, int ar
 void cdx_ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
     ssh_call(json, arguments, cancellation, output, 0, NULL);
 }
+void cdx_sftp_session_call(cdx_ssh_session *session, const cdx_json *json, int arguments,
+                           cdx_cancel_handle cancellation, cdx_json_output *output) {
+    ssh_call(json, arguments, cancellation, output, 1, session);
+}
 void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output) {
     ssh_call(json, arguments, cancellation, output, 1, NULL);
 }
@@ -464,9 +495,10 @@ void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancel
 const char *cdx_sftp_tool_schema(void) {
     return
         "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\""
-        ",\"description\":\"SFTP inline bytes, files and recursive trees. Windows native supports jump and 256 MiB. OpenSSH supports 8 MiB per file, 64 MiB per tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
+        ",\"description\":\"SFTP inline bytes, streamed files and recursive trees. Windows native supports jump and 256 MiB. OpenSSH supports 64 MiB per file or tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
         ",\"inputSchema\":{\"type\":\"object\",\"required\":[\"path\"],\"properties\":{\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
         ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
+        ",\"reuse_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":300000,\"description\":\"Opt in per call to reuse a verified Windows native direct or jump connection in this MCP session. Idle timeout in ms.\"}"
         ",\"action\":{\"type\":\"string\",\"enum\":[\"stat\",\"read\",\"write\",\"upload\",\"download\",\"compare\"],\"default\":\"stat\""
         ",\"description\":\"stat reads attributes, read returns data_hex, write creates from hex. Other actions use whole paths.\"}"
         ",\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\""
