@@ -1,9 +1,13 @@
 # Cordonix
 
-**开发版 SSH** 支持[自动选择后端、跨项目 Profile 和本地端口转发](docs/native-ssh.md)。
+**Cordonix 0.11.0** 支持 [SSH 自动选择后端、跨项目 Profile 和本地端口转发](docs/native-ssh.md)。
 `ssh` 和 `sftp` 默认使用 `backend=auto`，连接前根据身份与路由选择一次。
 已有主机别名、Ed25519 身份和 SSH Agent 可用系统 OpenSSH。Windows 原生后端负责指纹、凭据和跳板。两种后端均支持 Windows 会话内的并发回环转发。
 在同一 Windows MCP 会话中，每次原生执行或 SFTP 请求都可用 [`reuse_ms`](docs/native-ssh.md#reuse-a-verified-connection) 复用已验证的直连或跳板连接，每次独立打开通道。默认不复用。使用前核对当前 MCP 连接声明的字段。
+[交互式堡垒机](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion) 可通过 `stage`、`error_kind` 和 `remote_outcome` 区分访问拒绝、提示符超时和命令结果未知。
+Windows 原生 SSH 支持 [known_hosts 和本地 Agent](docs/native-ssh.md#native-windows-identity-and-host-trust)。
+[USM/GateShell](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault) 可用默认用户配置中的命名连接读取 DPAPI 凭据、核对菜单资产并验证提权。也可通过 `cdx.exe --request -` 从标准输入读取一次 JSON 请求。
+Windows 正式包保留 WinCNG，并静态链接 OpenSSL 来验证 Ed25519 主机密钥和读取未加密的 Ed25519 私钥。通过 `tool_info` 核对 `native_ssh_crypto=hybrid`。自行构建时可用 `CDX_SSH_CRYPTO=wincng` 选择纯 WinCNG。
 
 **Cordonix 0.9.1 的 Windows SFTP** 支持[上传、下载和校对文件或目录](docs/native-sftp.md)。用 `local_path` 指定本地绝对路径，用 `path` 指定远端路径，传目录时加 `recursive=true`。上传和下载都需要 `allow_write=true`，只创建新目标，传完自动逐字节校验。两边已有文件时，用 `compare` 只读校对。
 
@@ -100,7 +104,7 @@ Git、ripgrep、编译器和 Codex 的 `apply_patch` 仍是配套工具。Cordon
 | Windows 进程核心 | 本地 35 项检查通过，包含子进程环境隔离 | 更广泛应用和长时间负载仍需验证 |
 | 编码与内存文档核心 | 36 项核心检查与 25 项编码/接线边界检查通过 | 外部工具读取磁盘，看不到未提交的内存修改 |
 | CLI 与 MCP | 0.9.1 提供 41 个工具，`local-code` 提供 33 个，`codex` 提供 32 个；合并后的验证记录见 HANDOFF.md | Windows 进程查询和新增通信工具在 Linux 返回 not_supported；协议迁移、新客户端采用和界面显示另行验收 |
-| 原生 SSH 客户端 | Windows 实际回环 SSH 协议 27/27；ASan 客户端再次通过；libssh2 静态链接 CNG | 实际部署跳板验收 NOT_RUN；Linux 原生后端 NOT_SUPPORTED；当前后端不支持 Ed25519 |
+| 原生 SSH 客户端 | Windows 支持 WinCNG、Ed25519、本地 Agent 及堡垒机交互 | Linux 使用系统 OpenSSH。原生 GateShell 需要授权的命名连接。 |
 | 新文本文件 | 两平台各 20 项原生检查，以及 8 项共享 MCP 检查 | 已有路径不覆盖，父目录必须存在 |
 | Linux | 既有 CI 证据包含 276 项完整检查（含 Git/rg 适配器）；10 月 31 日 WSL 重跑通过 102 项 MCP、17/17 项 Git 适配器，因本机没有原生 rg 将 rg 标记为 `NOT_RUN` | Linux Codex 模型调用仍需认证。ACL/xattr 不支持，多发行版和更长时段仍单独验收 |
 | Windows/Linux 便携包 | v0.3.1 ZIP/tar.gz、校验和、干净构建 revision、官方 SPDX 验证及独立验签的 OIDC provenance | Windows Authenticode 与更广目标环境另行验收；已发布标签和附件保持不可变 |

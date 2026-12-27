@@ -26,7 +26,9 @@ try {
     $archivePath = $second.archive
     $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
-        if ($archive.Entries.Count -ne 79) { throw 'Package must contain exactly 79 files.' }
+        $hasCryptoLicense = $null -ne $archive.GetEntry('third_party/openssl/copyright')
+        $payloadCount = 77 + [int]$hasCryptoLicense
+        if ($archive.Entries.Count -ne ($payloadCount + 3)) { throw 'Unexpected Windows archive size.' }
         foreach ($entry in $archive.Entries) {
             Assert-PackageBudget $deadline
             if ($entry.Length -gt 33554432) { throw 'Package entry exceeds 32 MiB.' }
@@ -38,7 +40,8 @@ try {
     $provenance = Get-Content -Raw -LiteralPath (Join-Path $extractRoot 'provenance.json') | ConvertFrom-Json
     $sbom = Get-Content -Raw -LiteralPath (Join-Path $extractRoot 'sbom.spdx.json') | ConvertFrom-Json
     if ($manifest.format_version -ne 1 -or $manifest.version -cne $Version -or $manifest.target -cne 'windows-x64' -or
-        @($manifest.files).Count -ne 76 -or 'docs/shell-free-workflows.md' -cnotin $manifest.files.path -or
+        @($manifest.files).Count -ne $payloadCount -or 'examples/ssh-gateshell-profile.json' -cnotin $manifest.files.path -or
+        'docs/shell-free-workflows.md' -cnotin $manifest.files.path -or
         'docs/combined-reads.md' -cnotin $manifest.files.path -or 'docs/execution-assertions.md' -cnotin $manifest.files.path -or
         'docs/file-metadata.md' -cnotin $manifest.files.path -or 'docs/first-call-reliability.zh-CN.md' -cnotin $manifest.files.path -or
         'docs/codex-optimization-2026-12-20.zh-CN.md' -cnotin $manifest.files.path) { throw 'Invalid package manifest.' }
@@ -63,12 +66,17 @@ try {
     if ((Get-FileHash -LiteralPath (Join-Path $extractRoot 'LICENSE') -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath (Join-Path $SourceRoot 'LICENSE') -Algorithm SHA256).Hash) { throw 'Package license differs from source.' }
     $buildReadback = Invoke-PackageProgram (Join-Path $extractRoot 'cdx.exe') @('--request', (Join-Path $extractRoot 'examples\request.json')) $extractRoot $auditPath $deadline
     $buildInfo = $buildReadback.Stdout | ConvertFrom-Json
+    if ($buildInfo.native_ssh_crypto -cne $provenance.native_ssh_crypto -or
+        ($buildInfo.native_ssh_crypto -ceq 'hybrid') -ne $hasCryptoLicense -or
+        ($env:CDX_SSH_CRYPTO -eq 'hybrid' -and $buildInfo.native_ssh_crypto -cne 'hybrid')) {
+        throw 'Packaged SSH provider and license do not match the requested build.'
+    }
     if ($buildReadback.ExitCode -ne 0 -or $provenance.format_version -ne 1 -or $provenance.binary_build_revision -cne $buildInfo.build_revision -or
         $provenance.binary_build_dirty -ne $buildInfo.build_dirty -or
         $provenance.verified_executable_version -cne "Cordonix cdx $Version" -or $provenance.checkout_revision_at_packaging -notmatch '^[0-9a-f]{40}$' -or
         $provenance.input_executable_sha256 -cne ($manifest.files | Where-Object path -eq 'cdx.exe').sha256) { throw 'Invalid packaging provenance.' }
     if ($sbom.spdxVersion -cne 'SPDX-2.3' -or $sbom.dataLicense -cne 'CC0-1.0' -or $sbom.SPDXID -cne 'SPDXRef-DOCUMENT' -or
-        @($sbom.packages).Count -ne 1 -or @($sbom.files).Count -ne 78 -or @($sbom.relationships).Count -ne 79 -or
+        @($sbom.packages).Count -ne 1 -or @($sbom.files).Count -ne ($payloadCount + 2) -or @($sbom.relationships).Count -ne ($payloadCount + 3) -or
         $sbom.documentNamespace -notmatch '^https://github.com/IoTSharp/Cordonix/spdx/[0-9a-f]{64}$') { throw 'Invalid SPDX document shape.' }
     $package = $sbom.packages[0]
     if (-not $package.filesAnalyzed -or $package.versionInfo -cne $Version -or $package.licenseDeclared -cne 'Apache-2.0' -or

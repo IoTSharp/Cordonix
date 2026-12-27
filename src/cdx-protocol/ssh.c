@@ -39,6 +39,9 @@ static void endpoint(const cdx_json *json, int arguments, const char *key, cdx_s
     value->credential = text_field(json, object, "credential", "", valid);
     value->private_key_path = text_field(json, object, "private_key_path", "", valid);
     value->host_key_sha256 = text_field(json, object, "host_key_sha256", "", valid);
+    value->agent = boolean_field(json, object, "agent", valid);
+    value->agent_key_sha256 = text_field(json, object, "agent_key_sha256", "", valid);
+    if (*value->agent_key_sha256 && !value->agent) *valid = 0;
     if (cdx_json_get(json, object, "password") >= 0) *valid = 0;
 }
 
@@ -103,9 +106,9 @@ static int permitted_fields(const cdx_json *json, int object, const char *const 
 
 /* Profiles supply a complete connection. Keep operation, script and write consent in the request. */
 static int load_profile(const char *name, const char *path, cdx_json *profiles) {
-    static const char *const peer[] = {"host","port","user","credential","private_key_path","host_key_sha256",NULL};
+    static const char *const peer[] = {"host","port","user","credential","private_key_path","host_key_sha256","agent","agent_key_sha256",NULL};
     static const char *const prompts[] = {"ready_prompt","selection","selection_prefix","password_prompt",
-        "shell_prompt","su_credential","su_password_prompt","root_prompt",NULL};
+        "shell_prompt","su_credential","su_password_prompt","root_prompt","asset_index",NULL};
     cdx_document doc = {0};
     cdx_path_char *file;
     int entry = -1;
@@ -299,6 +302,14 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     request.interaction.su_credential = text_field(source, object, "su_credential", "", &valid);
     request.interaction.su_password_prompt = text_field(source, object, "su_password_prompt", "Password:", &valid);
     request.interaction.root_prompt = text_field(source, object, "root_prompt", "", &valid);
+    request.interaction.asset_index = text_field(source, object, "asset_index", "", &valid);
+    if (!strcmp(request.route, "gateshell")) {
+        /* The default user-owned profile binds the vault to a single audited route. */
+        static const char *const gate_fields[] = {"asset_index","su_credential",NULL};
+        if (!profile || profiles_path || openssh || sftp || strcmp(request.action, "execute") ||
+            !permitted_fields(source, object, gate_fields) || !request.require_root ||
+            strcmp(request.proxy, "direct")) valid = 0;
+    } else if (*request.interaction.asset_index) valid = 0;
     encoding = text_field(json, arguments, "output_encoding", "utf-8", &valid);
     if (!strcmp(encoding, "cp936") || !strcmp(encoding, "gbk")) decoder = CDX_ENCODING_CP936;
     else if (strcmp(encoding, "utf-8")) valid = 0;
@@ -352,6 +363,8 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
         result.status = "validation_error"; result.stage = "validation";
         result.message = profile && connection < 0 ?
             "Use one valid named profile from a trusted UTF-8 profile file, without connection overrides" :
+            !strcmp(request.route, "gateshell") ?
+            "GateShell requires a default named profile, direct proxy policy, execute and require_root=true" :
             cdx_json_get(json, arguments, "reuse_ms") >= 0 ?
             "Check SSH fields. reuse_ms requires Windows MCP native execute or SFTP, direct or jump, 1000 to 300000 ms" :
             transfer.local_path ?
@@ -375,6 +388,10 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
 #endif
     cdx_json_raw(output, ",\"transport_status\":"); cdx_json_quote(output, result.status, strlen(result.status));
     cdx_json_raw(output, ",\"stage\":"); cdx_json_quote(output, result.stage, strlen(result.stage));
+    if (!strcmp(request.route, "gateshell")) {
+        cdx_json_raw(output, ",\"asset_selected\":"); cdx_json_raw(output, result.asset_selected ? "true" : "false");
+        cdx_json_raw(output, ",\"root_verified\":"); cdx_json_raw(output, result.root_verified ? "true" : "false");
+    }
     cdx_json_raw(output, ",\"message\":"); cdx_json_quote(output, result.message, strlen(result.message));
     cdx_json_raw(output, ",\"route\":"); cdx_json_quote(output, request.route, strlen(request.route));
     cdx_json_raw(output, ",\"backend\":"); key_type(output, selected);
@@ -430,7 +447,8 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_raw(output, ",\"remote_outcome\":");
     cdx_json_raw(output, result.exit_code_known || result.remote_result_known ? "\"known\"" :
         result.remote_command_started || result.dispatch_uncertain ? "\"unknown\"" : "\"not_run\"");
-    cdx_json_raw(output, ",\"combined_output\":"); cdx_json_raw(output, !strcmp(request.route, "interactive") ? "true" : "false");
+    cdx_json_raw(output, ",\"combined_output\":");
+    cdx_json_raw(output, !strcmp(request.route, "interactive") || !strcmp(request.route, "gateshell") ? "true" : "false");
     cdx_json_raw(output, ",\"elapsed_ms\":"); cdx_json_uint(output, result.elapsed_ms);
     cdx_json_raw(output, ",\"cleanup_complete\":"); cdx_json_raw(output, result.cleanup_complete ? "true" : "false");
     cdx_json_raw(output, ",\"session_allocations_remaining\":"); cdx_json_uint(output, result.session_allocations_remaining);
@@ -492,8 +510,8 @@ void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancel
     ssh_call(json, arguments, cancellation, output, 1, NULL);
 }
 
-const char *cdx_sftp_tool_schema(void) {
-    return
+void cdx_emit_sftp_tool_schema(cdx_json_output *output) {
+    cdx_json_raw(output,
         "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\""
         ",\"description\":\"SFTP inline bytes, streamed files and recursive trees. Windows native supports jump and 256 MiB. OpenSSH supports 64 MiB per file or tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
         ",\"inputSchema\":{\"type\":\"object\",\"required\":[\"path\"],\"properties\":{\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
@@ -503,7 +521,7 @@ const char *cdx_sftp_tool_schema(void) {
         ",\"description\":\"stat reads attributes, read returns data_hex, write creates from hex. Other actions use whole paths.\"}"
         ",\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\"],\"default\":\"direct\""
         ",\"description\":\"direct target or jump through authenticated bastion.\"},\"target\":{\"$ref\":\"#/$defs/endpoint\""
-        ",\"description\":\"Supply a target or named profile. Native requires a verified pin.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\""
+        ",\"description\":\"Supply a target or named profile. Native requires a pin or known_hosts.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\""
         ",\"description\":\"Required for jump; independently pinned and authenticated.\"},\"path\":{\"type\":\"string\",\"minLength\":1"
         ",\"maxLength\":4096,\"description\":\"Exact remote file or directory path. Relative paths use server context.\"}"
         ",\"local_path\":{\"type\":\"string\",\"minLength\":1,\"description\":\"Absolute local path for upload, download or compare only.\""
@@ -521,13 +539,16 @@ const char *cdx_sftp_tool_schema(void) {
         ",\"profiles_path\":{\"type\":\"string\",\"description\":\"Optional trusted absolute UTF-8 profile file. Requires profile.\"}"
         ",\"backend\":{\"type\":\"string\",\"enum\":[\"auto\",\"native\",\"openssh\"],\"default\":\"auto\""
         ",\"description\":\"Auto selects once using trust and route. OpenSSH uses strict known_hosts and trusted config.\"}"
-        ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"OpenSSH only. Optional absolute existing known_hosts file.\"}}"
+        ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"Absolute known_hosts file. Native uses exact host and port. Do not combine with a pin.\"}}");
+    cdx_json_raw(output,
         ",\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\"],\"properties\":{\"host\":{\"type\":\"string\""
         ",\"description\":\"IP, or trusted alias/DNS for OpenSSH.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
         ",\"description\":\"Native default 22. OpenSSH inherits config.\"},\"user\":{\"type\":\"string\""
         ",\"description\":\"Required with a native key. OpenSSH inherits config.\"},\"credential\":{\"type\":\"string\""
-        ",\"description\":\"Native Windows Generic alias, excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\""
-        ",\"description\":\"Absolute key file. Native needs supported unencrypted key. Omit for OpenSSH defaults.\"}"
+        ",\"description\":\"Native Windows Generic alias, or GateShell DPAPI alias on its trusted profile.\"},\"private_key_path\":{\"type\":\"string\""
+        ",\"description\":\"Absolute key file. Native supports unencrypted keys. Omit for OpenSSH defaults.\"}"
+        ",\"agent\":{\"type\":\"boolean\",\"description\":\"Native local agent. One identity, or select exactly by agent_key_sha256.\"}"
+        ",\"agent_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\",\"description\":\"SHA-256 of the selected agent public key blob in hex.\"}"
         ",\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\""
         ",\"description\":\"Verified native 64-hex pin. Omit for initial probe, interactive target or OpenSSH.\"}}}}"
         ",\"allOf\":[{\"if\":{\"required\":[\"action\"],\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"compare\"]}}}"
@@ -536,5 +557,5 @@ const char *cdx_sftp_tool_schema(void) {
         ",\"else\":{\"not\":{\"anyOf\":[{\"required\":[\"local_path\"]},{\"required\":[\"recursive\"]}]}}},{\"if\":{\"required\":[\"action\"]"
         ",\"properties\":{\"action\":{\"enum\":[\"upload\",\"download\",\"write\"]}}},\"then\":{\"required\":[\"allow_write\"]"
         ",\"properties\":{\"allow_write\":{\"const\":true}}}}]},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true"
-        ",\"idempotentHint\":false}}";
+        ",\"idempotentHint\":false}}");
 }

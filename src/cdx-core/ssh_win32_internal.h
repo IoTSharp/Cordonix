@@ -36,6 +36,11 @@ typedef struct ssh_context {
     ssh_secret bastion_secret, target_secret, su_secret;
 } ssh_context;
 
+int cdx_gate_secrets(ssh_context *context);
+void cdx_agent_context(ssh_context *context);
+int cdx_known_hosts(ssh_context *context, LIBSSH2_SESSION *session, const cdx_ssh_endpoint *endpoint, int prepare);
+int cdx_agent_auth(ssh_context *context, LIBSSH2_SESSION *session, const cdx_ssh_endpoint *endpoint);
+
 static inline int stopped(ssh_context *context, int pause) {
     if (context->request->cancellation && WaitForSingleObject(context->request->cancellation, 0) == WAIT_OBJECT_0) {
         context->result->status = "cancelled"; context->result->message = "SSH operation cancelled"; return 1;

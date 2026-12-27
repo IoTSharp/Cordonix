@@ -8,6 +8,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include "cdx/proxy.h"
+#include "../../src/cdx-core/ssh_terminal.h"
 #else
 #include <errno.h>
 #include <dirent.h>
@@ -3327,6 +3328,39 @@ static int advertised_tools_match(const cdx_json *info, const cdx_json *list, in
 }
 
 #ifdef _WIN32
+static void ssh_terminal_cases(int pilot) {
+    char denied[] = "asset$ \r\n\033[31m[SSO_PERMISSION_DENIED]\033[0m\r\nPassword: ";
+    char prompt[] = "asset$ \r\n| [user@192.0.2.1:22] \033[32mPassword:\033[0m ";
+    char old[] = "Password: example\r\nConnecting";
+    char confirm[] = "continue connecting (yes/no)?\r\nPassword: ";
+    char shell[] = "Password:\r\n\033[32masset$ \033[0m";
+    char ready[] = "echo\r\nREADY\r\nasset$ ";
+    const char *body;
+    size_t length;
+    int code;
+    record("PTY access denial takes precedence over stale prompts",
+        cdx_terminal_prompt(denied, "asset$ ", "Password:", 0) == CDX_PROMPT_DENIED);
+    if (pilot) return;
+    record("PTY answers a live challenge once and ignores banner text",
+        cdx_terminal_prompt(prompt, "asset$ ", "Password:", 0) == CDX_PROMPT_RESPOND &&
+        cdx_terminal_prompt(prompt, "asset$ ", "Password:", 1) == CDX_PROMPT_REPEATED &&
+        cdx_terminal_prompt(old, "asset$ ", "Password:", 0) == CDX_PROMPT_WAIT);
+    record("PTY host confirmation blocks a later challenge",
+        cdx_terminal_prompt(confirm, "asset$ ", "Password:", 0) == CDX_PROMPT_HOST_KEY);
+    record("PTY handles colored prompts and a readiness line followed by the next prompt",
+        cdx_terminal_prompt(shell, "asset$ ", "Password:", 1) == CDX_PROMPT_READY &&
+        cdx_terminal_prompt(ready, "READY", NULL, 0) == CDX_PROMPT_READY);
+    record("PTY result excludes authentication text and preserves the remote exit",
+        cdx_terminal_result("Password: \r\nBEGIN\r\nok\r\nDONE:7\r\nasset$ ", "BEGIN", "DONE:", &body, &length, &code) &&
+        code == 7 && length == 2u && !memcmp(body, "ok", 2));
+    record("PTY empty output requires a complete numeric result line",
+        !cdx_terminal_result("BEGIN\n\nDONE:\n", "BEGIN", "DONE:", &body, &length, &code) &&
+        !cdx_terminal_result("BEGIN\n\nDONE:0\r", "BEGIN", "DONE:", &body, &length, &code) &&
+        !cdx_terminal_result("BEGIN\n\nDONE:256\n", "BEGIN", "DONE:", &body, &length, &code) &&
+        !cdx_terminal_result("BEGIN\ninline DONE:0\n", "BEGIN", "DONE:", &body, &length, &code) &&
+        cdx_terminal_result("BEGIN\n\nDONE:0\n", "BEGIN", "DONE:", &body, &length, &code) && !code && !length);
+}
+
 static void ssh_budget_cases(int pilot) {
     static const struct { const char *host; unsigned int ms, direct, fallback; int local; } cases[] = {
         {"10.5.0.1", 30000, 5000, 1500, 1}, {"172.16.0.1", 3000, 2000, 1500, 1},
@@ -3359,6 +3393,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     deadline = GetTickCount64() + 60000;
 #ifdef _WIN32
     ssh_budget_cases(pilot);
+    ssh_terminal_cases(pilot);
 #endif
 #ifdef _WIN32
     wchar_t git_path[32768];
@@ -3590,6 +3625,18 @@ static void ssh_cases(wire_client *client) {
     valid = tool_call(client, "ssh", "{\"target\":{\"host\":\"127.0.0.1\",\"port\":0}}", 1921, &data);
     record("MCP native SSH validates port bounds before connecting", valid && string_is(&data, 0, "status", "validation_error"));
     cdx_json_free(&data);
+#ifdef _WIN32
+    valid = tool_call(client, "ssh", "{\"backend\":\"native\",\"action\":\"execute\",\"script\":\"id\\n\","
+        "\"target\":{\"host\":\"127.0.0.1\",\"user\":\"fixture\",\"credential\":\"alias\",\"agent\":true}}", 1940, &data);
+    record("Native agent excludes a second authentication source", valid &&
+        string_is(&data, 0, "status", "validation_error") && string_is(&data, 0, "remote_outcome", "not_run"));
+    cdx_json_free(&data);
+    valid = tool_call(client, "ssh", "{\"route\":\"gateshell\",\"action\":\"execute\",\"require_root\":true,"
+        "\"script\":\"id\\n\",\"target\":{\"host\":\"127.0.0.1\"},\"bastion\":{\"host\":\"127.0.0.1\"}}", 1941, &data);
+    record("GateShell rejects caller-supplied endpoints before opening the vault", valid &&
+        string_is(&data, 0, "status", "validation_error") && string_is(&data, 0, "remote_outcome", "not_run"));
+    cdx_json_free(&data);
+#endif
     size_t checked = 0;
     for (; checked < sizeof(invalid) / sizeof(invalid[0]) && GetTickCount64() < deadline; ++checked) {
         char args[512];

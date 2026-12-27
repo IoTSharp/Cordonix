@@ -1,4 +1,5 @@
 /* test_ssh.py supplies a temporary server and public host trust rows. */
+#include "gateshell_loopback.h"
 static int openssh_call(wire_client *client, const char *target, const char *hosts, const char *fields,
                         const char *status, const char *outcome, cdx_json *data) {
     cdx_json_output args;
@@ -398,13 +399,56 @@ static void reuse_loopback(wire_client *client, const char *profiles, int pilot)
     printf("SSH peer evidence: authentication events %u/%u, channels %u/%u\n", first, second, a, b);
 }
 
+static void identity_cases(wire_client *client, const char *profiles, int pilot) {
+    static const struct { const char *name, *failure; } cases[] = {
+        {"exact", NULL}, {"hashed", NULL}, {"wrong-port", "host_key_untrusted"},
+        {"revoked", "host_key_revoked"}, {"agent", NULL}, {"selected", NULL}, {"missing", "agent_identity_missing"},
+        {"ed-key", NULL}
+    };
+    size_t limit = sizeof(cases) / sizeof(cases[0]), i;
+    if (!GetEnvironmentVariableA("CDX_ED_FIXTURE", NULL, 0)) --limit;
+    if (pilot) limit = 1u;
+    for (i = 0; i < limit && GetTickCount64() < deadline; ++i) {
+        cdx_json data = {0};
+        int ok = profile_call(client, profiles, cases[i].name,
+            "\"action\":\"execute\",\"timeout_ms\":5000,\"script\":\"printf native\\n\"", &data) &&
+            string_is(&data, 0, "backend", "native") && bool_is(&data, "cleanup_complete", 1);
+        if (cases[i].failure)
+            ok = ok && string_is(&data, 0, "remote_outcome", "not_run") && string_is(&data, 0, "error_kind", cases[i].failure);
+        else ok = ok && bool_is(&data, "target_authenticated", 1) && bool_is(&data, "target_ssh_verified", 1) &&
+            string_is(&data, 0, "stdout", "native") && string_is(&data, 0, "remote_outcome", "known") &&
+            number_is(&data, "exit_code", 0) && (!GetEnvironmentVariableA("CDX_ED_FIXTURE", NULL, 0) ||
+            string_is(&data, 0, "host_key_type", "ssh-ed25519"));
+        record(cases[i].name, ok);
+        if (!ok && data.source) fprintf(stderr, "Native identity: %.900s\n", data.source);
+        cdx_json_free(&data);
+        if (!ok) break;
+    }
+    record("Native identity cases finished", i == limit);
+}
+
 static int ssh_loopback(const char *program, const char *target, const char *hosts, const char *empty, const char *profiles, int pilot) {
     wire_client client;
     cdx_json data = {0};
     int node, valid;
     deadline = GetTickCount64() + 40000;
+    if (GetEnvironmentVariableA("CDX_GATE_FIXTURE", NULL, 0)) {
+        record("Create isolated DPAPI and trust fixtures", gate_fixture(target));
+        if (passed != total) return 1;
+        record("Start GateShell MCP client", initialize_client(&client, program));
+        if (passed == total) gate_cases(&client, pilot);
+        record("Stop GateShell MCP client", wire_stop(&client));
+        printf("GateShell checks passed %u/%u\n", passed, total);
+        return passed == total ? 0 : 1;
+    }
     record("Start SSH MCP client", initialize_client(&client, program));
     if (passed != total) { wire_stop(&client); return 1; }
+    if (GetEnvironmentVariableA("CDX_IDENTITY_FIXTURE", NULL, 0)) {
+        identity_cases(&client, profiles, pilot);
+        record("Stop native SSH MCP client", wire_stop(&client));
+        printf("Native checks passed %u/%u\n", passed, total);
+        return passed == total ? 0 : 1;
+    }
     if (GetEnvironmentVariableA("CDX_SSH_PROBE_ONLY", NULL, 0)) {
         handshake_samples(&client, target, pilot);
         record("Stop SSH MCP client", wire_stop(&client));

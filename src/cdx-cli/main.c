@@ -338,10 +338,16 @@ static int run_request(const wchar_t *path, int upgrade) {
     cdx_json json;
     cdx_json_output output;
     int name, arguments, result = 0;
-    if (_wfopen_s(&file, path, L"rb") || !file) return 2;
+    if (!upgrade && !wcscmp(path, L"-")) file = stdin;
+    else if (_wfopen_s(&file, path, L"rb") || !file) return 2;
     data = (char *)malloc(INPUT_LIMIT + 1u);
-    if (!data) { fclose(file); return 1; }
-    length = fread(data, 1, INPUT_LIMIT + 1u, file); fclose(file);
+    if (!data) { if (file != stdin) fclose(file); return 1; }
+    length = fread(data, 1, INPUT_LIMIT + 1u, file);
+    if (ferror(file) || length > INPUT_LIMIT) {
+        if (file != stdin) fclose(file);
+        free(data); return 2;
+    }
+    if (file != stdin) fclose(file);
     if (!cdx_json_parse(&json, data, length)) { (void)fprintf(stderr, "%s\n", json.error); free(data); cdx_json_free(&json); return 2; }
     free(data); name = cdx_json_get(&json, 0, "operation"); arguments = cdx_json_get(&json, 0, "arguments");
     if (name < 0 || json.nodes[name].type != CDX_JSON_STRING) { cdx_json_free(&json); return 2; }
@@ -427,8 +433,8 @@ int wmain(int argc, wchar_t **argv) {
     }
     else if (argc == 2 && !wcscmp(argv[1], L"--checkupgrade")) result = check_upgrade(NULL);
     else if (argc == 4 && !wcscmp(argv[1], L"--checkupgrade") && !wcscmp(argv[2], L"--install-root")) result = check_upgrade(argv[3]);
-    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
+    else if (argc == 2 && !wcscmp(argv[1], L"--help")) { (void)puts("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --request - | --run arguments.json | --run - | --summarize-receipts FILE... | --install [options] | --checkupgrade [--install-root absolute-directory] | --version"); result = 0; }
     else if (argc == 2 && !wcscmp(argv[1], L"--version")) { (void)puts(CDX_VERSION_TEXT); result = 0; }
-    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --run arguments.json | --run - | --summarize-receipts FILE... | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
+    else { (void)fputs("Usage: cdx --mcp [--tool-profile full|local-code|codex] | --request absolute-request.json | --request - | --run arguments.json | --run - | --summarize-receipts FILE... | --phone-ui [phone-name] | --phone-ui-tray [phone-name] | --version\n", stderr); result = 2; }
     DeleteCriticalSection(&output_lock); return result;
 }

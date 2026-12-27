@@ -1,6 +1,30 @@
 # Handoff
 
-## SSH development build
+## SSH in 0.11.0
+
+Use [GateShell](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault) for
+numbered menu login with the Windows DPAPI vault. Check the server's live
+route enum before using MCP. With the matching local binary, pass one
+operation on stdin to `--request -`. Always inspect the JSON response.
+Run the Windows SSH driver described in the SSH guide with
+`CDX_GATE_FIXTURE=1` for the isolated DPAPI test, or
+`CDX_IDENTITY_FIXTURE=1` for private key, known_hosts and named-pipe agent
+coverage. Each run uses an ephemeral localhost server.
+Add `CDX_ED_AGENT=1` to test an Ed25519 agent against an RSA host.
+For Ed25519 server keys and private files, set `CDX_ED_FIXTURE=1` with
+`CDX_IDENTITY_FIXTURE=1` and use the hybrid build. Verify
+`native_ssh_crypto=hybrid` in Windows `tool_info`. The release keeps
+WinCNG for the existing algorithms and links OpenSSL statically for
+Ed25519. A single authorized read-only field check confirmed menu selection,
+host trust, a root UID and a complete command receipt on the development build.
+
+For Windows [interactive SSH](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion),
+inspect `stage` and `error_kind` alongside `remote_outcome`. The Windows
+stdio suite exercises terminal replies, including SSO refusal and partial
+completion lines. Use the SSH loopback suite for the actual PTY exchange.
+A site-specific helper that owns a separate vault still owns its login
+and receipt handling. Verify its remote exit independently of its local
+process status and keep login transcripts out of captured output.
 
 Check the connected full-profile schemas for `backend=auto`, `profile` and
 the five `tunnel_*` actions. The installed 0.10.0 connection inspected during

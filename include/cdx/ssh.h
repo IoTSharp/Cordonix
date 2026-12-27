@@ -16,6 +16,8 @@ typedef struct cdx_ssh_endpoint {
     const char *credential;
     const char *private_key_path;
     const char *host_key_sha256;
+    int agent;
+    const char *agent_key_sha256;
 } cdx_ssh_endpoint;
 
 typedef struct cdx_ssh_interaction {
@@ -27,6 +29,7 @@ typedef struct cdx_ssh_interaction {
     const char *su_credential;
     const char *su_password_prompt;
     const char *root_prompt;
+    const char *asset_index;
 } cdx_ssh_interaction;
 
 typedef struct cdx_sftp_options {
@@ -63,6 +66,7 @@ typedef struct cdx_ssh_tunnel_info {
 } cdx_ssh_tunnel_info;
 
 #ifdef _WIN32
+const char *cdx_native_ssh_crypto(void);
 void cdx_ssh_tunnel_inspect(cdx_ssh_tunnel *tunnel, cdx_ssh_tunnel_info *info);
 int cdx_ssh_tunnel_close(cdx_ssh_tunnel **slot);
 int cdx_ssh_session_expire(cdx_ssh_session *session, int force);
@@ -114,6 +118,7 @@ typedef struct cdx_ssh_result {
     const char *bastion_host_key_type;
     int target_authenticated;
     int bastion_authenticated;
+    int asset_selected, root_verified;
     int connection_reused, connection_retained;
     int dispatch_uncertain;
     int client_exit_known;

@@ -13,15 +13,16 @@ ignore unknown fields. Never replay an uncertain operation on a second client.
 | --- | --- | --- |
 | Explicit `native` or `openssh` | The requested client | `explicit` |
 | Host-key probe | Native Windows | `host_key_probe` |
-| Jump or interactive route | Native Windows | `native_route` |
+| Jump, interactive or GateShell route | Native Windows | `native_route` |
+| `target.agent=true` | Native Windows | `native_agent` |
 | Windows Generic credential or host-key pin | Native Windows | `credential_alias` or `pinned_host` |
 | Dedicated known_hosts file | OpenSSH | `known_hosts` |
 | Trusted alias or DNS name | OpenSSH | `host_alias` |
 | Direct IP with a key file and no native pin | OpenSSH | `openssh_identity` |
 | Other literal IP | Native Windows | `literal_ip` |
 
-A bare IP never implicitly enables an agent. For a direct IP using the
-system agent choose `backend=openssh` explicitly. A pinned identity always
+A bare IP never implicitly enables an agent. Use `target.agent=true` for
+the native Windows client or `backend=openssh` for system client defaults. A pinned identity always
 requires native support. A probe never becomes an OpenSSH login. Unsupported
 combinations and unavailable platforms fail without changing trust models.
 Check `backend_requested`, `backend` and `backend_reason`. Neither client
@@ -226,7 +227,9 @@ the server itself and does not expose the negotiated key in this result.
 ## Native backend
 
 The native `ssh` MCP and CLI operations use C11 and statically linked libssh2
-1.11.1 with Windows CNG. They open sockets and SSH channels in the Cordonix
+1.11.1. The Windows build keeps CNG for its existing RSA, ECDSA, KEX and
+packet cryptography and adds a statically linked OpenSSL provider for Ed25519
+when the project-local OpenSSL libraries are installed. They open sockets and SSH channels in the Cordonix
 process. They do not start OpenSSH, PowerShell, .NET, a skill script or a
 vendor client. The upstream BSD-3-Clause license is included in packages.
 The initial implementation is Windows only; Linux returns `not_supported`.
@@ -235,9 +238,10 @@ The initial implementation is Windows only; Linux returns `not_supported`.
 
 | `route` | Connection | Host identity |
 |---|---|---|
-| `direct` | TCP to `target`, followed by SSH handshake/authentication | Target SSH key pinned before authentication |
-| `jump` | SSH to `bastion`, SSH direct-tcpip channel to `target`, second SSH handshake/authentication inside that channel | Bastion and target keys pinned independently |
-| `interactive` | SSH to `bastion`, PTY shell, explicit target selection and optional `su - root` | Bastion key pinned; selected asset trust is managed by the bastion |
+| `direct` | TCP to `target`, followed by SSH handshake/authentication | Verified pin or known_hosts |
+| `jump` | SSH to `bastion`, SSH direct-tcpip channel to `target`, second SSH handshake/authentication inside that channel | Both keys verified independently |
+| `interactive` | SSH to `bastion`, PTY shell, explicit target selection and optional `su - root` | Bastion key verified, asset trust managed by the bastion |
+| `gateshell` | Named profile, direct first hop, numbered USM menu, DPAPI and mandatory UID check | Bastion pin or known_hosts plus matching menu row |
 
 Endpoints accept literal IPv4 or IPv6 addresses, ports 1–65535, a user and an
 authentication source. DNS lookup is outside this initial bounded interface.
@@ -275,10 +279,93 @@ or migrated from another product's vault by this operation.
 Alternatively supply `user` and an absolute `private_key_path`. The key is
 read with UTF-16 Windows file APIs, kept in memory and limited to 64 KiB.
 Unencrypted RSA PEM authentication is covered by the native protocol tests.
-WinCNG supports RSA and configured ECDSA algorithms; this backend does not
-support Ed25519 or promise every encrypted-key format. Password and key-file
-authentication are separate choices. SSH agent and MFA challenge flows are
-not implemented in this initial version.
+WinCNG supports RSA and configured ECDSA algorithms. The native agent
+path can also sign with an Ed25519 user key on a server with a supported
+host key. The hybrid build uses OpenSSL for Ed25519 host-key verification
+and unencrypted Ed25519 private-key parsing while retaining WinCNG for the
+existing paths. MFA requires operator intervention.
+
+## Native Windows identity and host trust
+
+### Build the Windows release with Ed25519
+
+From the repository root, run PowerShell 7 with Visual Studio vcpkg
+on PATH. The working directory selects the pinned `eng/vcpkg.json`.
+The installation stays under the ignored build directory.
+
+```powershell
+$root = Join-Path (Get-Location) 'build/ssh-deps'
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+Push-Location eng
+try {
+    vcpkg install --triplet=x64-windows-static "--x-install-root=$root/installed" "--x-buildtrees-root=$root/buildtrees" "--x-packages-root=$root/packages" "--downloads-root=$root/downloads"
+    if ($LASTEXITCODE) { throw 'OpenSSL installation failed' }
+} finally {
+    Pop-Location
+}
+$env:CDX_SSH_CRYPTO = 'hybrid'
+.\eng\test.cmd
+```
+
+The default build selects `hybrid` when project-local libcrypto is available.
+Set `CDX_SSH_CRYPTO=wincng` to build with WinCNG alone. Release builds
+require `hybrid`. Verify `native_ssh_crypto` in Windows `tool_info`.
+
+### Select the trust file and user identity
+
+Set `backend=native` explicitly for a key file with an existing
+`known_hosts_path`. For an unpinned native key file or agent, the default
+is `%USERPROFILE%\.ssh\known_hosts`. Literal and hashed names are matched
+against the exact IP for port 22 or `[ip]:port` otherwise. A changed key,
+revocation, wrong port or unsupported host algorithm stops before user
+authentication. The file is read only. Keep host aliases, certificate
+authorities and SSH config expansion on the OpenSSH backend.
+Use one trust source per request. Explicit files cannot override a pin.
+Native reuse requires pinned, non-agent endpoints.
+
+For agent authentication use `user` and `agent=true` on the endpoint.
+The native client contacts the local Windows OpenSSH agent pipe, honoring
+a local `SSH_AUTH_SOCK`. It selects a single identity. With multiple keys
+provide `agent_key_sha256`, the 64-hex SHA-256 of the public key blob.
+It never cycles through identities or switches to a different backend.
+The agent and host digests identify different keys. For example,
+
+```json
+{"operation":"ssh","arguments":{"action":"execute","backend":"native","proxy":"direct",
+ "target":{"host":"192.0.2.7","user":"operator","agent":true},"script":"id -u\n"}}
+```
+
+## USM GateShell with the existing DPAPI vault
+
+For Windows automated commands, bind the route in the default user profile
+file only. The fixture addresses in [the example](../examples/ssh-gateshell-profile.json)
+are placeholders. Supply the actual authorized asset number, host, user and
+bastion. Keep the existing vault at
+`%USERPROFILE%\.codex\secrets\usm-gateshell-ssh\credentials.json`.
+The native client reads the existing CurrentUser entries, including UTF-8 BOM,
+for the bastion alias, `asset-<ip>` and `root-<ip>`. It does not create or
+modify credentials. The asset must be an IPv4 SSH endpoint on port 22.
+The profile fixes the direct proxy policy and the audited first hop.
+GateShell rejects arbitrary profile paths, connection overrides, SFTP,
+tunnels and connection reuse.
+
+Send this JSON via stdin to `cdx.exe --request -`, or pass just
+`arguments` to an MCP `ssh` tool that advertises `gateshell`.
+
+```json
+{"operation":"ssh","arguments":{"profile":"lab-usm","action":"execute","require_root":true,
+ "timeout_ms":45000,"script":"test \"$(id -u)\" -eq 0 || exit 77\nid -un\nhostname\n"}}
+```
+
+The client waits for the numbered menu, selects the row, checks the address,
+port, protocol and account, then confirms the selection. It checks the
+asset challenge before sending the corresponding secret. An explicit refusal
+or host verification prompt stops the exchange. After `su - root` it verifies
+the UID using a random marker before sending the script. The script also
+gets a UID guard. Read `asset_selected`, `root_verified`, `remote_outcome`
+and `exit_code` in the JSON response. The CLI exit describes request
+processing. The selected asset remains under the bastion's host trust,
+so `target_ssh_verified` is false. Do not replay an unknown command.
 
 ## Select an asset through an interactive bastion
 
@@ -287,7 +374,9 @@ matching the actual terminal. The single-line `selection` template must
 contain `{host}` and can also contain `{port}` and `{user}`. For example,
 `connect {user}@{host}:{port}` selects the requested IP rather than a changing
 menu index. `selection_prefix` can enter the menu's command mode first.
-Prompt matching removes terminal control sequences for login only.
+Prompt matching removes terminal control sequences for login only. Match
+the current prompt suffix, including any required trailing space. A prompt
+mentioned earlier in a banner does not trigger a response.
 
 Optional `su_credential`, `su_password_prompt` and `root_prompt` perform the
 separate `su - root` exchange. Set `require_root=true` to check `id -u` equals
@@ -296,6 +385,27 @@ establish UID. Each password prompt receives at most one response. Unknown
 target-host-key confirmation is returned to the caller without answering
 `yes`. Supply the prompts and selection syntax for the specific bastion;
 there is no built-in product name, asset index, IP mapping or route discovery.
+
+Use the following fields to diagnose a Windows interactive run. Login text
+stays out of the command streams.
+
+| Observation | Meaning |
+| --- | --- |
+| `stage=interactive_menu` | Waiting for the bastion menu or opening its terminal |
+| `stage=interactive_login` | Selecting the asset and waiting for its shell |
+| `stage=elevation` | Waiting for the requested elevated shell |
+| `stage=interactive_ready` | Waiting for the random readiness line before dispatch |
+| `status=access_denied`, `error_kind=bastion_access_denied` | The terminal reported `SSO_PERMISSION_DENIED`. Stop on this route. |
+| `error_kind=prompt_repeated` | The terminal repeated a challenge after one response. No second response is sent. |
+| `prompt_timeout`, `prompt_timeout_after_response` or `prompt_channel_closed` | A deadline expired or the prompt channel ended. These alone do not identify a bad credential. |
+| `stage=execute`, `error_kind=completion_missing` | The channel ended or timed out without a complete numeric exit line. Reconcile the unknown result before any retry. |
+
+Other audited menus may require a dedicated helper with its own credential store.
+Keep that path and its trust checks. When using `execute_program` for such
+a helper, emit only the command result and a checked completion marker.
+Login transcripts can expose the asset inventory, and log redaction can
+hide the rest of a serialized result after a challenge. A local exit alone
+cannot establish remote completion.
 
 Scripts use LF Bash text, up to 64 KiB. Interactive lines have a 2048-byte
 limit for the remote terminal. A random heredoc and completion token isolate
@@ -372,6 +482,16 @@ python tests/protocol/test_ssh.py build/bin/cdx.exe
 python -B tests/protocol/test_ssh.py build/bin/cdx.exe --openssh-driver build/protocol/cdx-stdio-tests.exe --pilot
 python -B tests/protocol/test_ssh.py build/bin/cdx.exe --openssh-driver build/protocol/cdx-stdio-tests.exe
 ```
+
+Set the following environment variables only on the test process to select
+the corresponding suites. They use ephemeral keys and isolated local files.
+
+| Environment | Coverage |
+| --- | --- |
+| `CDX_GATE_FIXTURE=1` | A temporary CurrentUser vault, menu identity, SSO denial, repeated prompt and UID check |
+| `CDX_IDENTITY_FIXTURE=1` | Native RSA key, exact and hashed host entries, revoked host, wrong port and an isolated agent pipe |
+| Add `CDX_ED_AGENT=1` | Ed25519 agent signature with an RSA server key |
+| Add `CDX_ED_FIXTURE=1` | Ed25519 server and key-file compatibility check, requires a capable crypto backend |
 
 The optional Windows C11 driver uses the existing Paramiko fixture, an
 ephemeral Ed25519 identity, and separate trust files under `build/`.

@@ -1,0 +1,22 @@
+{
+  "lab-usm": {
+    "backend": "native",
+    "route": "gateshell",
+    "proxy": "direct",
+    "bastion": {
+      "host": "192.0.2.1",
+      "port": 60022,
+      "credential": "lab-usm"
+    },
+    "target": {
+      "host": "192.0.2.7",
+      "port": 22,
+      "user": "operator",
+      "credential": "asset-192.0.2.7"
+    },
+    "interaction": {
+      "asset_index": "017",
+      "su_credential": "root-192.0.2.7"
+    }
+  }
+}

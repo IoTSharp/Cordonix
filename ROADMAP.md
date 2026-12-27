@@ -1,6 +1,6 @@
 # Cordonix Roadmap
 
-## SSH development build
+## SSH in 0.11.0
 
 The [SSH contract](docs/native-ssh.md) includes automatic client selection,
 named server profiles, private first-hop budgets, error classification and
@@ -10,12 +10,18 @@ across opted-in SSH and SFTP calls. [OpenSSH SFTP](docs/native-sftp.md)
 supports inline operations and streams files and trees up to 64 MiB.
 The first release of OpenSSH
 script execution was 0.10.0. Inspect each live schema before adoption.
+Windows interactive SSH now separates menu access, asset login, elevation
+and command readiness. A complete decimal exit line confirms completion.
+Native Windows supports exact-port known_hosts, a selected local agent key
+and profile-bound USM GateShell DPAPI login with a verified UID.
 
 Further work includes profile health checks, connection diagnostics,
-incremental sync, Linux tunnel ownership and native Ed25519 support.
+incremental sync and Linux tunnel ownership.
 The Windows ECDH mpint normalization fix passed 512 independent loopback
 handshakes. Validate deployed routes and fresh-client adoption independently
 of loopback results.
+The hybrid Windows build verifies Ed25519 server keys and reads unencrypted
+Ed25519 private keys while retaining WinCNG for existing paths.
 
 ## WinGet distribution
 

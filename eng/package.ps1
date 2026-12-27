@@ -161,6 +161,7 @@ try {
         'examples/ssh-probe.json' = Join-Path $SourceRoot 'examples\ssh-probe.json'
         'examples/ssh-jump.json' = Join-Path $SourceRoot 'examples\ssh-jump.json'
         'examples/ssh-interactive.json' = Join-Path $SourceRoot 'examples\ssh-interactive.json'
+        'examples/ssh-gateshell-profile.json' = Join-Path $SourceRoot 'examples\ssh-gateshell-profile.json'
         'ssh-wrapper.cmd' = Join-Path $SourceRoot 'ssh-wrapper.cmd'
         'scp-wrapper.cmd' = Join-Path $SourceRoot 'scp-wrapper.cmd'
         'README.md' = Join-Path $SourceRoot 'README.md'; 'docs/packaging.md' = Join-Path $SourceRoot 'docs\packaging.md'
@@ -202,6 +203,13 @@ try {
         'examples/resolve-path.json' = Join-Path $SourceRoot 'examples\resolve-path.json'
         'examples/verify-encoding.json' = Join-Path $SourceRoot 'examples\verify-encoding.json'
     }
+    if ($buildInfo.native_ssh_crypto -cnotin @('wincng', 'hybrid')) { throw 'Missing native SSH provider identity.' }
+    if ($env:CDX_SSH_CRYPTO -eq 'hybrid' -and $buildInfo.native_ssh_crypto -cne 'hybrid') {
+        throw 'The requested hybrid Windows package requires native Ed25519 support.'
+    }
+    if ($buildInfo.native_ssh_crypto -ceq 'hybrid') {
+        $requiredFiles['third_party/openssl/copyright'] = Join-Path $SourceRoot 'build\ssh-deps\installed\x64-windows-static\share\openssl\copyright'
+    }
     foreach ($entry in $requiredFiles.GetEnumerator()) {
         Assert-PackageBudget $DeadlineUtc
         $input = Get-Item -LiteralPath $entry.Value -ErrorAction Stop
@@ -237,6 +245,7 @@ try {
         checkout_revision_at_packaging = $revision.Stdout.Trim(); checkout_dirty_at_packaging = ($gitStatus.Count -gt 0)
         checkout_status_at_packaging = $gitStatus; binary_build_revision = $buildInfo.build_revision
         binary_build_dirty = $buildInfo.build_dirty
+        native_ssh_crypto = $buildInfo.native_ssh_crypto
         provenance_boundary = 'Build-script revision and dirty flag embedded in the executable and independently read back. This is not a signed builder attestation.'
         input_executable_sha256 = ($fileRecords | Where-Object path -eq 'cdx.exe').sha256
         verified_executable_version = $versionResult.Stdout.Trim(); source_date_epoch = $SourceDateEpoch

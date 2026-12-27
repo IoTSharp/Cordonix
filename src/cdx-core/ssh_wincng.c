@@ -12,6 +12,15 @@
 #include <string.h>
 
 static __declspec(thread) ssh_context *cdx_cng_context;
+
+const char *cdx_native_ssh_crypto(void) {
+#ifdef CDX_SSH_ED25519
+    return "hybrid";
+#else
+    return "wincng";
+#endif
+}
+
 static void cdx_cng_hex(char *output, size_t capacity,
                         const unsigned char *bytes, size_t length);
 
@@ -245,9 +254,26 @@ static int cdx_pem_for_wincng(LIBSSH2_SESSION *session, const char *begin, const
 }
 
 #define _libssh2_pem_parse_memory cdx_pem_for_wincng
+#ifdef CDX_SSH_ED25519
+#define _libssh2_wincng_pub_priv_keyfilememory cdx_cng_keyfilememory
+#endif
 #define _libssh2_wincng_ecdh_gen_k cdx_libssh2_wincng_ecdh_gen_k
 #include "wincng.c"
 #undef _libssh2_wincng_ecdh_gen_k
+
+#ifdef CDX_SSH_ED25519
+#undef _libssh2_wincng_pub_priv_keyfilememory
+int cdx_ed25519_public_memory(LIBSSH2_SESSION *, unsigned char **, size_t *,
+                              unsigned char **, size_t *, const char *, size_t);
+
+int _libssh2_wincng_pub_priv_keyfilememory(LIBSSH2_SESSION *session, unsigned char **method,
+                                            size_t *method_len, unsigned char **blob, size_t *blob_len,
+                                            const char *data, size_t size, const char *passphrase) {
+    if (pem_line(data, "-----BEGIN OPENSSH PRIVATE KEY-----"))
+        return cdx_ed25519_public_memory(session, method, method_len, blob, blob_len, data, size);
+    return cdx_cng_keyfilememory(session, method, method_len, blob, blob_len, data, size, passphrase);
+}
+#endif
 
 /*
  * BCryptDeriveKey returns a fixed-width raw ECDH secret. The upstream

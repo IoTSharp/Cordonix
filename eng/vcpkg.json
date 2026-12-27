@@ -1,0 +1,11 @@
+{
+  "name": "cordonix-native-ssh",
+  "version": "1.0.0",
+  "builtin-baseline": "6ade29bbd5a4c7e99439ec52adbc63c073953a57",
+  "dependencies": [
+    {
+      "name": "openssl",
+      "default-features": false
+    }
+  ]
+}

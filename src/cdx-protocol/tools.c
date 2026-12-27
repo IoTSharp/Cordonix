@@ -64,11 +64,61 @@ static void emit_program_fields(cdx_json_output *output) {
     cdx_json_raw(output, ",\"result_mode\":{\"type\":\"string\",\"enum\":[\"full\",\"summary\"],\"default\":\"full\",\"description\":\"Result projection only; full retains decoded output. summary requires capture_log_path, keeps process/encoding/cleanup states and captured-byte hashes, and falls back to full in the same response if log publication fails. Never rerun a command to recover output.\"},\"summary_tail_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":8192,\"default\":1024,\"description\":\"Maximum raw bytes per stdout/stderr tail, returned as Base64. summary_truncated means omitted capture bytes; output_truncated independently means the process capture hit its limit.\"},\"capture_log_path\":{\"type\":\"string\",\"description\":\"New absolute binary log path with an existing parent; required for summary and optional for full. Never replaces an existing path. CDX-CAPTURE-1 header records stream lengths/offsets before captured stdout then stderr bytes. Hashes cover captured payload, excluding header and any uncaptured output. Caller owns log retention; failure preserves full output and an independent capture_log_status.\"}");
 }
 
+/* Keep each concatenated literal below the C11 translation limit. */
+static const char ssh_header[] =
+        "{\"name\":\"ssh\",\"title\":\"SSH 连接与远程执行\""
+        ",\"description\":\"Choose once before connecting. Native Windows for agent, known_hosts, jump, PTY and GateShell DPAPI profiles. OpenSSH for trusted aliases or unpinned keys. Windows MCP supports concurrent loopback tunnels with either backend. Never replay unknown outcomes.\""
+        ",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"backend\":{\"type\":\"string\",\"enum\":[\"auto\",\"native\",\"openssh\"],\"default\":\"auto\""
+        ",\"description\":\"Auto selects once using trust and route. OpenSSH uses strict known_hosts and trusted config.\"}"
+        ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"Absolute known_hosts file. Native uses exact host and port. Do not combine with a pin.\"}"
+        ",\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
+        ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
+        ",\"reuse_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":300000,\"description\":\"Opt in per execute to reuse a verified Windows native direct or jump connection in this MCP session. Idle timeout in ms.\"}"
+        ",\"action\":{\"type\":\"string\",\"enum\":[\"probe\",\"execute\",\"tunnel_create\",\"tunnel_get\",\"tunnel_list\",\"tunnel_check\",\"tunnel_close\"]"
+        ",\"default\":\"probe\""
+        ",\"description\":\"Probe never logs in to the target. Tunnel create needs a target or profile, remote_host and remote_port. List takes no ID. Get/check/close take only tunnel_id.\"}"
+        ",\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\",\"interactive\",\"gateshell\"],\"default\":\"direct\""
+        ",\"description\":\"GateShell requires a default named DPAPI profile, direct proxy and require_root. OpenSSH direct only.\"},\"target\":{\"$ref\":\"#/$defs/endpoint\""
+        ",\"description\":\"IP or OpenSSH alias/host.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\""
+        ",\"description\":\"Verified bastion for native jump or interactive.\"},\"script\":{\"type\":\"string\",\"maxLength\":65536"
+        ",\"description\":\"LF Bash on stdin. PTY lines at most 2048 bytes.\"},\"interaction\":{\"type\":\"object\""
+        ",\"properties\":{\"asset_index\":{\"type\":\"string\",\"pattern\":\"^[0-9]{1,6}$\",\"description\":\"GateShell menu number in default profile only.\"},\"ready_prompt\":{\"type\":\"string\",\"maxLength\":256,\"description\":\"Literal menu prompt.\"},\"selection\":{\"type\":\"string\""
+        ",\"maxLength\":2048,\"description\":\"One line with {host}, optionally {port} and {user}.\"},\"selection_prefix\":{\"type\":\"string\""
+        ",\"maxLength\":16,\"description\":\"Literal prefix before selection.\"},\"password_prompt\":{\"type\":\"string\",\"default\":\"Password:\""
+        ",\"description\":\"Target password prompt.\"},\"shell_prompt\":{\"type\":\"string\",\"maxLength\":256"
+        ",\"description\":\"Required target shell prompt.\"},\"su_credential\":{\"type\":\"string\",\"description\":\"Windows alias for su - root.\"}"
+        ",\"su_password_prompt\":{\"type\":\"string\",\"default\":\"Password:\",\"description\":\"su password prompt.\"},\"root_prompt\":{\"type\":\"string\""
+        ",\"maxLength\":256,\"description\":\"Root prompt required with su_credential.\"}}";
+
 static void emit_schema(cdx_json_output *output, cdx_tool_profile profile, const char *schema, int *first) {
     if (!schema_advertised(profile, schema)) return;
     if (!*first) cdx_json_raw(output, ",");
     cdx_json_raw(output, schema);
-    if (schema == execution_header) {
+    if (schema == ssh_header) {
+        cdx_json_raw(output,
+        ",\"description\":\"Native interactive login prompts and selection.\"},\"require_root\":{\"type\":\"boolean\",\"default\":false"
+        ",\"description\":\"Check UID before script. Exit 77 on failure.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000"
+        ",\"default\":30000,\"description\":\"Overall deadline in ms.\"},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144"
+        ",\"default\":65536,\"description\":\"Combined output byte cap.\"},\"output_encoding\":{\"type\":\"string\",\"enum\":[\"utf-8\",\"cp936\",\"gbk\"]"
+        ",\"default\":\"utf-8\",\"description\":\"Strict output decoder.\"},\"profile\":{\"type\":\"string\",\"maxLength\":80,\"pattern\":\"^[A-Za-z0-9_.-]+$\""
+        ",\"description\":\"Named connection from the user's .cordonix/ssh-profiles.json. Omit all connection overrides.\"}"
+        ",\"profiles_path\":{\"type\":\"string\",\"description\":\"Optional trusted absolute UTF-8 profile file. Requires profile.\"}"
+        ",\"remote_host\":{\"type\":\"string\",\"maxLength\":253,\"description\":\"Tunnel TCP destination as seen by SSH server.\"}"
+        ",\"remote_port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535,\"description\":\"TCP destination port on the server side.\"},\"local_port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
+        ",\"description\":\"Bind only 127.0.0.1. Omit to allocate.\"},\"ttl_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":1800000,\"description\":\"Listener lifetime in milliseconds after authentication.\""
+        ",\"default\":300000},\"tunnel_id\":{\"type\":\"string\",\"pattern\":\"^[0-9a-f]{32}$\",\"description\":\"Owned by this live MCP session.\"}}"
+        ",\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\"],\"properties\":{\"host\":{\"type\":\"string\""
+        ",\"description\":\"IP, or trusted alias/DNS for OpenSSH.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
+        ",\"description\":\"Native default 22. OpenSSH inherits config.\"},\"user\":{\"type\":\"string\""
+        ",\"description\":\"Required with a native key. OpenSSH inherits config.\"},\"credential\":{\"type\":\"string\""
+        ",\"description\":\"Native Windows Generic alias, or GateShell DPAPI alias on its trusted profile.\"},\"private_key_path\":{\"type\":\"string\""
+        ",\"description\":\"Absolute key file. Native supports unencrypted keys. Omit for OpenSSH defaults.\"}"
+        ",\"agent\":{\"type\":\"boolean\",\"description\":\"Native local agent. One identity, or select exactly by agent_key_sha256.\"}"
+        ",\"agent_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\",\"description\":\"SHA-256 of the selected agent public key blob in hex.\"}"
+        ",\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\""
+        ",\"description\":\"Verified native 64-hex pin. Omit for initial probe, interactive target or OpenSSH.\"}}}}}"
+        ",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}");
+    } else if (schema == execution_header) {
         emit_program_fields(output);
         cdx_json_raw(output,
             ",\"auto_output_budget\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Batch only. Divide the unused part of 262144 bytes among steps with omitted limits. Explicit limits stay fixed.\"},"
@@ -90,49 +140,7 @@ void cdx_tool_list_profile(cdx_json_output *output, cdx_tool_profile profile) {
     static const char *const tools[] = {
         current_time_tool_schema,
         "{\"name\":\"create_directory\",\"title\":\"创建目录\",\"description\":\"Create a directory at an absolute literal filesystem path and return its normalized path. parents=true creates up to 256 missing directories; exist_ok=true accepts an existing directory. Both default false. Existing files are never replaced. Returns created for the requested leaf and directories_created for all directories created by this call, including on failure, timeout or cancellation. Created parents are retained; inspect results before retrying. Uses native filesystem APIs without a shell. Existing directory links follow platform filesystem behavior; paths are lexical, not physical containment.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"path\"],\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute directory path to create; no shell or wildcards.\"},\"parents\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Create missing ancestors; false requires an existing parent.\"},\"exist_ok\":{\"type\":\"boolean\",\"default\":false,\"description\":\"Accept an existing directory; existing files still fail.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":60000,\"default\":5000,\"description\":\"Creation deadline in milliseconds; created parents remain on failure.\"}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":false}}",
-        "{\"name\":\"ssh\",\"title\":\"SSH 连接与远程执行\""
-        ",\"description\":\"Choose once before connecting. Native Windows for probes, pins, credentials, jump and PTY. OpenSSH for trusted aliases or unpinned keys. Windows MCP supports concurrent loopback tunnels with either backend. Never replay unknown outcomes.\""
-        ",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"backend\":{\"type\":\"string\",\"enum\":[\"auto\",\"native\",\"openssh\"],\"default\":\"auto\""
-        ",\"description\":\"Auto selects once using trust and route. OpenSSH uses strict known_hosts and trusted config.\"}"
-        ",\"known_hosts_path\":{\"type\":\"string\",\"description\":\"OpenSSH only. Optional absolute existing known_hosts file.\"}"
-        ",\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
-        ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
-        ",\"reuse_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":300000,\"description\":\"Opt in per execute to reuse a verified Windows native direct or jump connection in this MCP session. Idle timeout in ms.\"}"
-        ",\"action\":{\"type\":\"string\",\"enum\":[\"probe\",\"execute\",\"tunnel_create\",\"tunnel_get\",\"tunnel_list\",\"tunnel_check\",\"tunnel_close\"]"
-        ",\"default\":\"probe\""
-        ",\"description\":\"Probe never logs in to the target. Tunnel create needs a target or profile, remote_host and remote_port. List takes no ID. Get/check/close take only tunnel_id.\"}"
-        ",\"route\":{\"type\":\"string\",\"enum\":[\"direct\",\"jump\",\"interactive\"],\"default\":\"direct\""
-        ",\"description\":\"Native direct, jump or interactive PTY. OpenSSH direct only.\"},\"target\":{\"$ref\":\"#/$defs/endpoint\""
-        ",\"description\":\"IP or OpenSSH alias/host.\"},\"bastion\":{\"$ref\":\"#/$defs/endpoint\""
-        ",\"description\":\"Pinned bastion for native jump or interactive.\"},\"script\":{\"type\":\"string\",\"maxLength\":65536"
-        ",\"description\":\"LF Bash on stdin. PTY lines at most 2048 bytes.\"},\"interaction\":{\"type\":\"object\""
-        ",\"properties\":{\"ready_prompt\":{\"type\":\"string\",\"maxLength\":256,\"description\":\"Literal menu prompt.\"},\"selection\":{\"type\":\"string\""
-        ",\"maxLength\":2048,\"description\":\"One line with {host}, optionally {port} and {user}.\"},\"selection_prefix\":{\"type\":\"string\""
-        ",\"maxLength\":16,\"description\":\"Literal prefix before selection.\"},\"password_prompt\":{\"type\":\"string\",\"default\":\"Password:\""
-        ",\"description\":\"Target password prompt.\"},\"shell_prompt\":{\"type\":\"string\",\"maxLength\":256"
-        ",\"description\":\"Required target shell prompt.\"},\"su_credential\":{\"type\":\"string\",\"description\":\"Windows alias for su - root.\"}"
-        ",\"su_password_prompt\":{\"type\":\"string\",\"default\":\"Password:\",\"description\":\"su password prompt.\"},\"root_prompt\":{\"type\":\"string\""
-        ",\"maxLength\":256,\"description\":\"Root prompt required with su_credential.\"}}"
-        ",\"description\":\"Native interactive login prompts and selection.\"},\"require_root\":{\"type\":\"boolean\",\"default\":false"
-        ",\"description\":\"Check UID before script. Exit 77 on failure.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000"
-        ",\"default\":30000,\"description\":\"Overall deadline in ms.\"},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144"
-        ",\"default\":65536,\"description\":\"Combined output byte cap.\"},\"output_encoding\":{\"type\":\"string\",\"enum\":[\"utf-8\",\"cp936\",\"gbk\"]"
-        ",\"default\":\"utf-8\",\"description\":\"Strict output decoder.\"},\"profile\":{\"type\":\"string\",\"maxLength\":80,\"pattern\":\"^[A-Za-z0-9_.-]+$\""
-        ",\"description\":\"Named connection from the user's .cordonix/ssh-profiles.json. Omit all connection overrides.\"}"
-        ",\"profiles_path\":{\"type\":\"string\",\"description\":\"Optional trusted absolute UTF-8 profile file. Requires profile.\"}"
-        ",\"remote_host\":{\"type\":\"string\",\"maxLength\":253,\"description\":\"Tunnel TCP destination as seen by SSH server.\"}"
-        ",\"remote_port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535,\"description\":\"TCP destination port on the server side.\"},\"local_port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
-        ",\"description\":\"Bind only 127.0.0.1. Omit to allocate.\"},\"ttl_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":1800000,\"description\":\"Listener lifetime in milliseconds after authentication.\""
-        ",\"default\":300000},\"tunnel_id\":{\"type\":\"string\",\"pattern\":\"^[0-9a-f]{32}$\",\"description\":\"Owned by this live MCP session.\"}}"
-        ",\"$defs\":{\"endpoint\":{\"type\":\"object\",\"required\":[\"host\"],\"properties\":{\"host\":{\"type\":\"string\""
-        ",\"description\":\"IP, or trusted alias/DNS for OpenSSH.\"},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535"
-        ",\"description\":\"Native default 22. OpenSSH inherits config.\"},\"user\":{\"type\":\"string\""
-        ",\"description\":\"Required with a native key. OpenSSH inherits config.\"},\"credential\":{\"type\":\"string\""
-        ",\"description\":\"Native Windows Generic alias, excludes private_key_path.\"},\"private_key_path\":{\"type\":\"string\""
-        ",\"description\":\"Absolute key file. Native needs supported unencrypted key. Omit for OpenSSH defaults.\"}"
-        ",\"host_key_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9a-fA-F]{64}$\""
-        ",\"description\":\"Verified native 64-hex pin. Omit for initial probe, interactive target or OpenSSH.\"}}}}}"
-        ",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}",
+        ssh_header,
         "{\"name\":\"phone\",\"title\":\"手机短信、联系人和电话控制（原生蓝牙）\",\"description\":\"Experimental Windows Bluetooth MAP/PBAP/HFP; Linux device actions return not_supported. Start with adapters/devices/discover, then use a returned device address. pair opens native numeric confirmation; legacy PIN/OOB is unsupported. connect retains one HFP link in this MCP session until disconnect, TTL expiry or EOF; standalone CLI calls cannot retain it. No automatic reconnect. sms_list returns snapshot SHA256; sms_read/read_code/wait_sms require that SHA and identical paging. Body reads also require a returned message_handle. Contacts/call_history return bounded vCard pages; complete_collection stays false. Pairing/HFP does not grant MAP/PBAP access; check each operation. app_notifications uses iPhone ANCS sharing for current-window events, without history or permanent subscription. No audio. Mutations default to preview; set dry_run=false only for authorized pairing, connection, SMS or call actions. accepted is not delivered or connected. Reconcile unknown outcomes before retrying.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"action\"],\"additionalProperties\":false,\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"devices\",\"sms_list\",\"sms_read\",\"sms_send\",\"contacts\",\"call_status\",\"dial\",\"answer\",\"hangup\",\"wait_call\",\"wait_sms\",\"read_code\",\"adapters\",\"discover\",\"pair\",\"connect\",\"disconnect\",\"connection_status\",\"unpair\",\"call_history\",\"app_notifications\"],\"description\":\"Choose one Bluetooth operation; start with adapters/devices.\"},\"device_address\":{\"type\":\"string\",\"pattern\":\"^[0-9A-Fa-f]{12}$\",\"description\":\"12 hex digits without separators; omit only for adapters/devices/discover/connection_status.\"},\"radio_address\":{\"type\":\"string\",\"pattern\":\"^[0-9A-Fa-f]{12}$\",\"description\":\"Optional 12-hex local adapter address from adapters.\"},\"connection_ttl_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":28800000,\"default\":3600000,\"description\":\"Retained HFP connection lifetime in milliseconds; connect only.\"},\"recipient\":{\"type\":\"string\",\"pattern\":\"^\\\\+?[0-9]{3,20}$\",\"description\":\"Exact phone number for sms_send/dial; optional leading +.\"},\"body\":{\"type\":\"string\",\"description\":\"SMS UTF-8 text, at most 1920 bytes and one negotiated OBEX packet.\"},\"message_handle\":{\"type\":\"string\",\"pattern\":\"^[0-9A-Fa-f]{16}$\",\"description\":\"16-hex handle returned by sms_list; required for sms_read/read_code.\"},\"expected_sha256\":{\"type\":\"string\",\"pattern\":\"^[0-9A-Fa-f]{64}$\",\"description\":\"sms_list snapshot SHA256 for sms_read/read_code/wait_sms; reuse page settings.\"},\"max_entries\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50,\"default\":20,\"description\":\"Maximum entries in one list/snapshot page.\"},\"offset\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":65535,\"default\":0,\"description\":\"Zero-based page offset; reuse unchanged for snapshot-checked reads.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":60000,\"default\":15000,\"description\":\"Operation/wait deadline in milliseconds; discover requires at least 2000.\"},\"dry_run\":{\"type\":\"boolean\",\"default\":true,\"description\":\"True previews mutations; false submits an authorized device action.\"}}},\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":true,\"idempotentHint\":false}}",
         "{\"name\":\"query_processes\",\"title\":\"查询本机进程\",\"description\":\"Read a bounded Windows process snapshot with PID, parent PID, executable path, best-effort original command line and exact creation FILETIME. Filters are optional; inaccessible processes remain explicit and partial, timed_out, cancelled and output_limit states are not converted to success. Linux reports not_supported without a shell or interpreter fallback.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"ASCII case-insensitive executable basename filter\"},\"command_contains\":{\"type\":\"string\",\"description\":\"ASCII case-insensitive literal command-line substring filter\"},\"max_entries\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"default\":200,\"description\":\"Maximum matching process records; inspect truncated/partial.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":60000,\"default\":10000,\"description\":\"Snapshot deadline in milliseconds.\"},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"default\":262144,\"description\":\"Serialized snapshot output byte cap.\"}}},\"annotations\":{\"readOnlyHint\":true}}",
         "{\"name\":\"search_text\",\"title\":\"搜索磁盘文本（ripgrep）\",\"description\":\"Search file contents with absolute rg program, cwd, patterns and existing absolute roots. Check uncertain paths with stat first. Set literal=false for regex. Use find_files for names. Preserves text or Base64 byte fields. Exit 1 is no_match. Encoding conversion is performed by ripgrep and is not strict encoding verification. Bounded per-file matches and output; timeout, cancellation and truncation remain explicit.\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"program\",\"cwd\",\"patterns\",\"roots\"],\"properties\":{\"program\":{\"type\":\"string\",\"description\":\"Absolute installed rg executable; use find_program to locate it.\"},\"cwd\":{\"type\":\"string\",\"description\":\"Absolute existing working directory for ripgrep.\"},\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":60000,\"default\":30000,\"description\":\"External search deadline in milliseconds.\"},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144,\"default\":262144,\"description\":\"Captured ripgrep output byte cap before parsed results.\"},\"max_entries\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"default\":200,\"description\":\"Maximum returned match records; inspect truncation.\"},\"patterns\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":32,\"description\":\"1..32 literal patterns; regex only with literal=false.\"},\"roots\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"minItems\":1,\"maxItems\":8,\"description\":\"1..8 absolute file/directory roots; no shell expansion.\"},\"globs\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"maxItems\":16,\"description\":\"rg glob filters such as *.c or !build/**.\"},\"literal\":{\"type\":\"boolean\",\"default\":true,\"description\":\"True uses fixed strings; false enables ripgrep regex.\"},\"encoding\":{\"type\":\"string\",\"enum\":[\"none\",\"utf-8\",\"gbk\",\"cp936\",\"utf-16-le\",\"utf-16-be\"],\"default\":\"none\",\"description\":\"rg decoding hint; none disables transcoding, not strict verification.\"},\"max_matches_per_file\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000,\"default\":50,\"description\":\"Per-file match cap passed to rg; not a total result limit.\"}}},\"annotations\":{\"readOnlyHint\":true}}",
@@ -157,7 +165,11 @@ void cdx_tool_list_profile(cdx_json_output *output, cdx_tool_profile profile) {
     int first = 1;
     cdx_json_raw(output, "{\"tools\":[");
     for (i = 0; i < sizeof(tools) / sizeof(tools[0]); ++i) emit_schema(output, profile, tools[i], &first);
-    emit_schema(output, profile, cdx_sftp_tool_schema(), &first);
+    if (cdx_tool_profile_advertises(profile, "sftp")) {
+        if (!first) cdx_json_raw(output, ",");
+        cdx_emit_sftp_tool_schema(output);
+        first = 0;
+    }
     emit_schema(output, profile, cdx_http_tool_schema(), &first);
     emit_schema(output, profile, cdx_serial_tool_schema(), &first);
     emit_schema(output, profile, cdx_network_tool_schema(), &first);

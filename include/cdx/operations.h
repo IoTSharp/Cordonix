@@ -27,7 +27,7 @@ void cdx_ssh_session_call(struct cdx_ssh_session *session, const cdx_json *, int
 void cdx_sftp_session_call(struct cdx_ssh_session *session, const cdx_json *, int, cdx_cancel_handle, cdx_json_output *);
 void cdx_ssh_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_sftp_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
-const char *cdx_sftp_tool_schema(void);
+void cdx_emit_sftp_tool_schema(cdx_json_output *output);
 void cdx_http_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 const char *cdx_http_tool_schema(void);
 void cdx_serial_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);

@@ -202,9 +202,37 @@ def exec_request(channel, cwd, server, transport):
 
 
 def interactive_request(channel, cwd):
-    channel.sendall(b"\x1b[32mGeneric jump menu\x1b[0m\r\nmenu> ")
+    channel.sendall(b"\x1b[32mGeneric jump menu\x1b[0m\r\nJump: Use :{number}<Enter> 0/26, name-asc\r\nmenu> ")
     selection = receive_line(channel)
     EVENTS.append(("selection", selection))
+    if selection in (":17", ":18", ":19", ":20", ":21"):
+        if selection == ":19":
+            channel.sendall(b"[SSO_PERMISSION_DENIED] denied\r\n")
+            return
+        address = "192.0.2.8" if selection == ":18" else "192.0.2.7"
+        channel.sendall(f"  0{selection[1:]}: node   {address}:22   ssh  fixture   \x1b[0m{selection[1:]}/26, name-asc".encode())
+        if selection == ":18" or receive_line(channel) != "":
+            return
+        channel.sendall(b"\r\n| [fixture@192.0.2.7:22] Password: ")
+        if receive_line(channel) != PASSWORD:
+            return
+        if selection == ":21":
+            channel.sendall(b"\r\n| [fixture@192.0.2.7:22] Password: ")
+            return
+        channel.sendall(b"\r\n[fixture@asset ~]$ ")
+        if receive_line(channel) != "su - root":
+            return
+        channel.sendall("密码：".encode())
+        if receive_line(channel) != PASSWORD:
+            return
+        channel.sendall(b"\r\n[root@asset ~]# ")
+        uid = re.search(r"'CDX_UID_' '([a-f0-9]{32})'", receive_line(channel))
+        if uid:
+            code = 1 if selection == ":20" else 0
+            channel.sendall(f"\r\nCDX_UID_{uid.group(1)}:{code}\r\n".encode())
+            if code == 0:
+                interactive_script(channel, cwd, receive_line(channel), True)
+        return
     if selection != ":connect fixture@127.0.0.1:2222":
         channel.close()
         return
@@ -221,6 +249,10 @@ def interactive_request(channel, cwd):
             return
         channel.sendall(b"root@asset# ")
         line = receive_line(channel)
+    interactive_script(channel, cwd, line, False)
+
+
+def interactive_script(channel, cwd, line, gate):
     token = re.search(r"'CDX_READY_' '([a-f0-9]{32})'", line)
     if not token:
         channel.close()
@@ -236,6 +268,9 @@ def interactive_request(channel, cwd):
             break
     else:
         raise RuntimeError("fixture heredoc bound")
+    # The isolated Git Bash test account has no OS root user.
+    if gate:
+        wrapper.insert(0, "id() { echo 0; }; export -f id")
     out, err, code = shell(("\n".join(wrapper) + "\n").encode(), cwd)
     EVENTS.append(("interactive_wrapper", "\n".join(wrapper)))
     channel.sendall(out.replace(b"\n", b"\r\n") + err)
@@ -246,7 +281,7 @@ def interactive_request(channel, cwd):
 def connection(sock, cwd):
     transport = paramiko.Transport(sock)
     TRANSPORTS.append(transport)
-    transport.add_server_key(KEY)
+    transport.add_server_key(CLIENT_KEY if os.environ.get("CDX_ED_FIXTURE") and CLIENT_KEY else KEY)
     interface = Server()
     original_set_k_h = transport._set_K_H
     def record_set_k_h(shared_secret, exchange_hash):
@@ -361,8 +396,17 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotati
     identity.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
                                            serialization.NoEncryption()))
     CLIENT_KEY = paramiko.Ed25519Key.from_private_key_file(str(identity))
+    environment = dict(os.environ)
+    if environment.get("CDX_GATE_FIXTURE"):
+        environment["CDX_FIXTURE_ALIAS"] = native["credential"]
+    if environment.get("CDX_IDENTITY_FIXTURE"):
+        agent_key = CLIENT_KEY if environment.get("CDX_ED_FIXTURE") or environment.get("CDX_ED_AGENT") else KEY
+        environment["SSH_AUTH_SOCK"] = start_agent(agent_key)
     hosts, empty = Path(cwd, "known hosts"), Path(cwd, "empty hosts")
-    hosts.write_bytes(f"[127.0.0.1]:{port} {KEY.get_name()} {KEY.get_base64()}\n".encode("ascii"))
+    host_key = CLIENT_KEY if environment.get("CDX_ED_FIXTURE") else KEY
+    row = f"{host_key.get_name()} {host_key.get_base64()}\n"
+    address = f"[127.0.0.1]:{port}"
+    hosts.write_bytes(f"{address} {row}".encode("ascii"))
     empty.touch()
     target = {"host": "127.0.0.1", "port": port, "user": "fixture", "private_key_path": str(identity)}
     profiles = Path(cwd, "SSH profiles.json")
@@ -372,6 +416,21 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotati
         store(ROTATING_ALIAS, "fixture", PASSWORD)
         pem = Path(cwd, "rotation.pem")
         KEY.write_private_key_file(str(Path(cwd, "fixture.pem")))
+        if environment.get("CDX_IDENTITY_FIXTURE"):
+            agent = {"host": "127.0.0.1", "port": port, "user": "fixture", "agent": True}
+            agent_pin = hashlib.sha256(agent_key.asbytes()).hexdigest()
+            file_target = target if environment.get("CDX_ED_FIXTURE") else dict(target, private_key_path=str(Path(cwd, "fixture.pem")))
+            for label, entry in [("exact", address + " " + row), ("hashed", paramiko.HostKeys.hash_host(address) + " " + row),
+                                 ("wrong-port", "127.0.0.1 " + row), ("revoked", address + " " + row + "@revoked " + address + " " + row)]:
+                trust = Path(cwd, label + ".hosts")
+                trust.write_text(entry, encoding="ascii")
+                entries[label] = {"backend": "native", "known_hosts_path": str(trust), "target": file_target}
+            for label, peer in [("agent", agent), ("selected", dict(agent, agent_key_sha256=agent_pin)),
+                                ("missing", dict(agent, agent_key_sha256="0" * 64))]:
+                entries[label] = {"backend": "native", "known_hosts_path": str(hosts), "target": peer}
+            entries["ed-key"] = {"backend": "native", "known_hosts_path": str(hosts),
+                                 "target": {"host": "127.0.0.1", "port": port, "user": "fixture",
+                                            "private_key_path": str(identity)}}
         entries.update({
             "rotating": {"target": dict(native, credential=ROTATING_ALIAS)},
             "key": {"target": {**{k: v for k, v in native.items() if k != "credential"},
@@ -392,6 +451,7 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotati
     budget()
     SERVER_HASHES.clear()
     process = subprocess.Popen(args, cwd=cwd, creationflags=subprocess.CREATE_NO_WINDOW,
+                               env=environment,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace")
     PROCESSES.append(process)
@@ -419,6 +479,59 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotati
               f"server_prefix={server_hash[:16]} client_prefix={client_hash[:16]}", flush=True)
     if process.returncode:
         raise RuntimeError("native OpenSSH loopback driver failed")
+
+
+def start_agent(key):
+    """Serve a single ephemeral key on an isolated local Windows test pipe."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateNamedPipeW.restype = wintypes.HANDLE
+    name = r"\\.\pipe\cdx-fixture-" + uuid.uuid4().hex
+    pipe = wintypes.HANDLE(kernel.CreateNamedPipeW(name, 3, 9, 1, 65536, 65536, 0, None))
+    if pipe.value == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def serve():
+        try:
+            connected = False
+            pending = bytearray()
+            count = wintypes.DWORD()
+            buf = ctypes.create_string_buffer(8192)
+            for _ in range(1600):
+                budget()
+                if not connected:
+                    connected = kernel.ConnectNamedPipe(pipe, None) or ctypes.get_last_error() == 535
+                if connected and kernel.ReadFile(pipe, buf, len(buf), ctypes.byref(count), None):
+                    pending.extend(buf.raw[:count.value])
+                elif connected and ctypes.get_last_error() in (109, 233):
+                    kernel.DisconnectNamedPipe(pipe)
+                    connected = False
+                    pending.clear()
+                if len(pending) >= 4:
+                    size = int.from_bytes(pending[:4], "big")
+                    if size > 32768:
+                        return
+                    if len(pending) == size + 4:
+                        message = paramiko.Message(bytes(pending[4:]))
+                        pending.clear()
+                        kind = message.get_byte()
+                        if kind == b"\x0b":
+                            reply = paramiko.Message().add_byte(b"\x0c").add_int(1).add_string(key.asbytes()).add_string("fixture")
+                        elif kind == b"\x0d" and message.get_string() == key.asbytes():
+                            data, flags = message.get_string(), message.get_int()
+                            algorithm = {2: "rsa-sha2-256", 4: "rsa-sha2-512"}.get(flags, key.get_name())
+                            signature = key.sign_ssh_data(data, algorithm=algorithm)
+                            reply = paramiko.Message().add_byte(b"\x0e").add_string(signature.asbytes())
+                        else:
+                            return
+                        packet = paramiko.Message().add_string(reply.asbytes()).asbytes()
+                        if not kernel.WriteFile(pipe, packet, len(packet), ctypes.byref(count), None):
+                            return
+                if STOP.wait(.01):
+                    return
+        finally:
+            kernel.CloseHandle(pipe)
+    worker(serve)
+    return name
 
 
 def main():

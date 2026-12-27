@@ -298,7 +298,8 @@ build does not change an existing connection.
 | Convert encoding | `workspace_convert_encoding`: `document_id`, current `expected_sha256`, `encoding` | Lossless memory conversion; preview by default. Commit separately. |
 | Save a memory document | `workspace_commit`: `document_id` | Rechecks disk identity/SHA before one-file replacement; inspect `written_to_disk`. |
 | Release a memory document | `workspace_close`: `document_id` | Dirty memory requires a successful commit or explicit `discard:true`. |
-| Probe or execute SSH | `ssh` takes `target` or a trusted `profile`. Execution requires `action=execute` and `script`. | `backend=auto` selects Windows native for probes, pins, jump or PTY and OpenSSH for aliases and unpinned key files. |
+| Probe or execute SSH | `ssh` takes `target` or a trusted `profile`. Execution requires `action=execute` and `script`. | `backend=auto` selects Windows native for probes, pins, explicit agents, jump or PTY and OpenSSH for aliases and unpinned key files. |
+| Use [USM GateShell](native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault) | Windows `ssh`, trusted default profile with `route=gateshell`, `action=execute`, `require_root=true` | Verify `asset_selected`, `root_verified`, remote outcome and exit. With an older MCP, use a verified development binary's `--request -` on stdin before any dispatch. |
 | Reuse a verified connection | Windows MCP native `ssh` execute or `sftp` with `reuse_ms` on each call | Direct or jump, one idle connection, 1000–300000 ms. Read `connection_reused` and `connection_retained` separately. |
 | Forward a local port | Windows `ssh` with `action=tunnel_create`, a pinned endpoint or trusted OpenSSH identity, `remote_host` and `remote_port` | Use the same MCP session for `tunnel_list`, `tunnel_get`, `tunnel_check` and `tunnel_close`. Bind is loopback only. Verify the application independently. |
 | Transfer or compare [files and directory trees](native-sftp.md) | `sftp` with `target` or `profile`, remote `path`, absolute `local_path` and `action` | Use `recursive=true` for directories on either backend. OpenSSH streams up to 64 MiB per file or tree. Windows native supports 256 MiB. Upload and download require `allow_write=true` and a new destination. |
@@ -361,11 +362,12 @@ OpenSSH identities select `backend=openssh`, `action=execute` and a trusted host
 alias or address. Omit the port and user to inherit configuration. An uncertain
 remote outcome, including client exit 255, requires independent readback.
 
-For native SSH execute, use exactly one credential alias or unencrypted key file per
-authenticated endpoint, and an independently verified host-key pin. A probe
-does not authenticate the target or establish trust by itself. Interactive
-routes require the bastion's pin plus caller-supplied ready/shell prompts and
-selection template; the selected target omits private_key_path/host_key_sha256.
+For native SSH, choose one credential alias, unencrypted key file or agent
+identity per endpoint. Verify host keys using a trusted pin or known_hosts.
+Windows `tool_info.native_ssh_crypto` identifies the build. The `hybrid`
+variant handles Ed25519 server keys and unencrypted OpenSSH Ed25519 keys.
+Use a default named profile for GateShell. Generic interactive menus use
+explicit prompts and a selection template. A probe alone never grants trust.
 
 To [reuse a connection](native-ssh.md#reuse-a-verified-connection), first
 check that the connected tool advertises `reuse_ms`. Supply it on each

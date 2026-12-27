@@ -1,7 +1,18 @@
 # Cordonix Changelog
 
-## Unreleased
+## 0.11.0 - 2026-12-28
 
+- Native Windows SSH and SFTP can use an existing known_hosts file or an
+  explicit local OpenSSH agent identity. The GateShell command route uses
+  an existing CurrentUser DPAPI vault and requires a verified menu row and UID.
+- Windows `--request -` accepts one operation envelope from stdin.
+- The Windows native build keeps WinCNG and adds a project-local static
+  OpenSSL provider for Ed25519 host keys and unencrypted Ed25519 key files.
+  `CDX_SSH_CRYPTO=wincng` remains available for a CNG-only build.
+  Windows `tool_info` reports the linked provider in `native_ssh_crypto`.
+- Windows interactive SSH distinguishes explicit SSO denial, a repeated
+  challenge and a prompt timeout. It ignores stale prompts in banners and
+  requires a complete numeric exit line before reporting a known outcome.
 - SSH and SFTP choose a backend before connecting and report the selection,
   authentication stage and diagnostic category. A named profile can supply
   the connection independently of the calling project.

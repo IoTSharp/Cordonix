@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include "ssh_win32_internal.h"
 #include "ssh_client.h"
+#include "ssh_terminal.h"
 #include "file_ops_internal.h"
 #include <wincred.h>
 #include <bcrypt.h>
@@ -15,6 +16,7 @@
 #define SSH_LOGIN_BYTES 32768u
 
 static int validate(const cdx_ssh_request *request);
+static int safe_user(const char *value);
 static LIBSSH2_ALLOC_FUNC(session_allocate);
 static LIBSSH2_FREE_FUNC(session_release);
 static LIBSSH2_REALLOC_FUNC(session_resize);
@@ -28,6 +30,14 @@ static void clear_secret(ssh_secret *secret);
 static int wait_for_io(ssh_context *context, LIBSSH2_SESSION *session);
 static int prepare_connection(ssh_context **current);
 static int retain_connection(ssh_context *context);
+
+static int gate(const cdx_ssh_request *q) { return !strcmp(q->route, "gateshell"); }
+static int menu(const cdx_ssh_request *q) { return gate(q) || !strcmp(q->route, "interactive"); }
+
+static int use_known_hosts(const cdx_ssh_request *q, const cdx_ssh_endpoint *endpoint) {
+    return !*endpoint->host_key_sha256 && (q->known_hosts_path || gate(q) || endpoint->agent ||
+        (*endpoint->private_key_path && q->backend && !strcmp(q->backend, "native")));
+}
 
 void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
     ssh_context local, *context = &local;
@@ -49,6 +59,13 @@ void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *resu
     context->socket = INVALID_SOCKET; context->deadline = started + request->timeout_ms;
     result->status = "connection_error"; result->message = "SSH connection did not complete";
     if (stopped(context, 0)) goto done;
+    if (gate(request)) {
+        if (!cdx_gate_secrets(context)) goto done;
+        if (!safe_user(context->target_secret.user)) {
+            result->status = "credential_error"; result->error_kind = "asset_user_invalid";
+            result->message = "The GateShell asset requires a valid user"; goto done;
+        }
+    }
     if (request->reuse_ms) {
         if (!prepare_connection(&context)) goto done;
         if (result->connection_reused) {
@@ -95,7 +112,7 @@ dispatch:
     result->stdout_data = (unsigned char *)calloc(request->output_limit_bytes + 1u, 1);
     result->stderr_data = (unsigned char *)calloc(request->output_limit_bytes + 1u, 1);
     if (!result->stdout_data || !result->stderr_data) { result->status = "execution_error"; result->message = "Cannot allocate bounded SSH output"; goto done; }
-    if (!strcmp(request->route, "interactive")) (void)run_interaction(context);
+    if (menu(request)) (void)run_interaction(context);
     else if (result->connection_reused || authenticate(context, context->target, &request->target, &context->target_secret)) {
         int ok = request->sftp ? run_sftp(context) : run_command(context);
         if (ok && request->reuse_ms && retain_connection(context)) {
@@ -139,6 +156,10 @@ static int valid_endpoint(const cdx_ssh_endpoint *endpoint) {
     size_t i, length;
     if (!endpoint->host || !endpoint->user || !endpoint->credential || !endpoint->private_key_path || !endpoint->host_key_sha256) return 0;
     length = strlen(endpoint->host_key_sha256);
+    if (endpoint->agent && (!*endpoint->user || *endpoint->credential || *endpoint->private_key_path)) return 0;
+    if (endpoint->agent_key_sha256 && *endpoint->agent_key_sha256 &&
+        (!endpoint->agent || strlen(endpoint->agent_key_sha256) != 64u ||
+         strspn(endpoint->agent_key_sha256, "0123456789abcdefABCDEF") != 64u)) return 0;
     if (!cdx_ssh_literal_ip(endpoint->host) || !endpoint->port || endpoint->port > 65535u ||
         (*endpoint->user && !safe_user(endpoint->user)) || strlen(endpoint->credential) > 256u ||
         (*endpoint->credential && *endpoint->private_key_path)) return 0;
@@ -153,17 +174,37 @@ static int valid_endpoint(const cdx_ssh_endpoint *endpoint) {
     return 1;
 }
 
+static int valid_gate(const cdx_ssh_request *q) {
+    const char *index = q->interaction.asset_index;
+    char asset[80], root[80];
+    if (strcmp(q->action, "execute") || !q->proxy || strcmp(q->proxy, "direct") || !q->require_root ||
+        q->reuse_ms || q->forward || q->sftp || !index || !*index || strlen(index) > 6u ||
+        index[strspn(index, "0123456789")] || !index[strspn(index, "0")] ||
+        !*q->bastion.credential || q->target.agent || *q->target.host_key_sha256 ||
+        !q->interaction.su_credential || q->target.port != 22u || strchr(q->target.host, ':')) return 0;
+    (void)snprintf(asset, sizeof(asset), "asset-%s", q->target.host);
+    (void)snprintf(root, sizeof(root), "root-%s", q->target.host);
+    return !strcmp(asset, q->target.credential) && !strcmp(root, q->interaction.su_credential);
+}
+
 static int validate(const cdx_ssh_request *request) {
     const cdx_ssh_interaction *interaction;
     size_t i, line = 0;
     if (!request || !request->action || !request->route || !request->script ||
         (strcmp(request->action, "execute") && strcmp(request->action, "probe") && strcmp(request->action, "sftp") &&
          strcmp(request->action, "tunnel_create")) ||
-        (strcmp(request->route, "direct") && strcmp(request->route, "jump") && strcmp(request->route, "interactive")) ||
+        (strcmp(request->route, "direct") && strcmp(request->route, "jump") && !menu(request)) ||
         !request->timeout_ms || request->timeout_ms > 300000u || !request->output_limit_bytes ||
         request->output_limit_bytes > CDX_SSH_MAX_OUTPUT || strlen(request->script) > CDX_SSH_MAX_SCRIPT ||
         !valid_endpoint(&request->target)) return 0;
     if (strcmp(request->route, "direct") && !valid_endpoint(&request->bastion)) return 0;
+    if (request->known_hosts_path && (*request->target.host_key_sha256 ||
+        (strcmp(request->route, "direct") && *request->bastion.host_key_sha256))) return 0;
+    if (request->reuse_ms && (request->known_hosts_path || request->target.agent || request->bastion.agent ||
+        use_known_hosts(request, &request->target) ||
+        (!strcmp(request->route, "jump") && use_known_hosts(request, &request->bastion)))) return 0;
+    if (gate(request) && !valid_gate(request)) return 0;
+    if (menu(request) && request->target.agent) return 0;
     if (request->reuse_ms && (!request->session || request->reuse_ms < 1000u || request->reuse_ms > 300000u ||
         (!request->sftp && strcmp(request->action, "execute")) || !strcmp(request->route, "interactive"))) return 0;
     if (request->forward || !strcmp(request->action, "tunnel_create")) {
@@ -188,20 +229,20 @@ static int validate(const cdx_ssh_request *request) {
         return 1;
     }
     if (!strcmp(request->action, "execute") && !*request->script) return 0;
-    if (strcmp(request->route, "interactive")) return 1;
+    if (!menu(request)) return 1;
     interaction = &request->interaction;
     if (!interaction->ready_prompt || !interaction->selection || !interaction->selection_prefix ||
         !interaction->password_prompt || !interaction->shell_prompt || !interaction->su_credential ||
         !interaction->su_password_prompt || !interaction->root_prompt) return 0;
     if (!strcmp(request->action, "probe")) return 1;
     if (*request->target.private_key_path || *request->target.host_key_sha256) return 0;
-    if (!*interaction->ready_prompt || !*interaction->shell_prompt || !*interaction->selection ||
+    if (!gate(request) && (!*interaction->ready_prompt || !*interaction->shell_prompt || !*interaction->selection ||
         strlen(interaction->ready_prompt) > 256u || strlen(interaction->shell_prompt) > 256u ||
         strlen(interaction->password_prompt) > 256u || strlen(interaction->su_password_prompt) > 256u ||
         strlen(interaction->root_prompt) > 256u || strlen(interaction->selection) > 2048u ||
         strlen(interaction->selection_prefix) > 16u || strlen(interaction->su_credential) > 256u ||
         strpbrk(interaction->selection, "\r\n") || strpbrk(interaction->selection_prefix, "\r\n") ||
-        !strstr(interaction->selection, "{host}") || (*interaction->su_credential && !*interaction->root_prompt)) return 0;
+        !strstr(interaction->selection, "{host}") || (*interaction->su_credential && !*interaction->root_prompt))) return 0;
     for (i = 0; request->script[i]; ++i) {
         line = request->script[i] == '\n' ? 0 : line + 1u;
         if (line > 2048u) return 0;
@@ -306,6 +347,7 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
     *session = libssh2_session_init_ex(session_allocate, session_release, session_resize, context);
     if (!*session) return 0;
     libssh2_session_set_blocking(*session, 0);
+    if (use_known_hosts(context->request, endpoint) && !cdx_known_hosts(context, *session, endpoint, 1)) return 0;
     if (tunneled) {
         (void)libssh2_session_callback_set2(*session, LIBSSH2_CALLBACK_SEND, (libssh2_cb_generic *)tunnel_send);
         (void)libssh2_session_callback_set2(*session, LIBSSH2_CALLBACK_RECV, (libssh2_cb_generic *)tunnel_receive);
@@ -375,8 +417,10 @@ static int handshake(ssh_context *context, LIBSSH2_SESSION **session, const cdx_
     fingerprint[64] = 0;
     if (session == &context->target) context->result->host_key_type = host_key_type(*session);
     else context->result->bastion_host_key_type = host_key_type(*session);
-    if (!*endpoint->host_key_sha256 && probe) return 1;
-    if (!*endpoint->host_key_sha256 || _stricmp(endpoint->host_key_sha256, fingerprint)) {
+    if (use_known_hosts(context->request, endpoint)) {
+        if (!cdx_known_hosts(context, *session, endpoint, 0)) return 0;
+    } else if (!*endpoint->host_key_sha256 && probe) return 1;
+    else if (!*endpoint->host_key_sha256 || _stricmp(endpoint->host_key_sha256, fingerprint)) {
         context->result->status = *endpoint->host_key_sha256 ? "host_key_mismatch" : "host_key_required";
         context->result->error_kind = context->result->status;
         context->result->message = "Pin the independently verified SHA-256 host key before authentication"; return 0;
@@ -499,6 +543,10 @@ static int load_secret(ssh_context *context, const cdx_ssh_endpoint *endpoint, s
 static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cdx_ssh_endpoint *endpoint, ssh_secret *secret) {
     int rc;
     context->result->stage = session == context->bastion ? "bastion_authentication" : "target_authentication";
+    if (endpoint->agent) {
+        if (!cdx_agent_auth(context, session, endpoint)) return 0;
+        goto authenticated;
+    }
     if (!secret->password && !secret->key && !load_secret(context, endpoint, secret)) return 0;
     if (!secret->key && !secret->password) { context->result->status = "credential_error"; context->result->message = "Supply a credential alias or private key path"; return 0; }
     do {
@@ -509,6 +557,7 @@ static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cd
                 (unsigned int)strlen(secret->password), NULL);
     } while (rc == LIBSSH2_ERROR_EAGAIN && !stopped(context, 1));
     if (rc) { session_failure(context->result, rc, 1); return 0; }
+authenticated:
     if (session == context->bastion) context->result->bastion_authenticated = 1;
     else context->result->target_authenticated = 1;
     return 1;
@@ -608,23 +657,6 @@ static int run_command(ssh_context *context) {
     return 1;
 }
 
-static void terminal_text(char *text) {
-    size_t read = 0, write = 0, length = strlen(text);
-    for (; read < length; ++read) {
-        unsigned char ch = (unsigned char)text[read];
-        if (ch == 27u && read + 1u < length && text[read + 1u] == '[') {
-            read += 2u;
-            for (; read < length && !((unsigned char)text[read] >= 0x40u && (unsigned char)text[read] <= 0x7eu); ++read) { }
-        } else if (ch == 27u && read + 1u < length && text[read + 1u] == ']') {
-            read += 2u;
-            for (; read < length && text[read] != 7 && !(text[read] == 27 && read + 1u < length && text[read+1u] == '\\'); ++read) { }
-            if (read < length && text[read] == 27) ++read;
-        } else if (ch == '\b') { if (write) --write; }
-        else if (ch != '\r') text[write++] = (char)ch;
-    }
-    text[write] = 0;
-}
-
 static int read_terminal(ssh_context *context, char *text, size_t capacity, size_t *size) {
     int progress = 0;
     for (int stream = 0; stream < 2; ++stream) {
@@ -641,26 +673,47 @@ static int read_terminal(ssh_context *context, char *text, size_t capacity, size
 
 static int wait_prompt(ssh_context *context, const char *prompt, const char *password_prompt, const char *password) {
     char *text = (char *)calloc(SSH_LOGIN_BYTES, 1), *plain = (char *)calloc(SSH_LOGIN_BYTES, 1);
+    cdx_ssh_result *result = context->result;
     size_t size = 0;
     int sent_password = 0, success = 0;
-    if (!text || !plain) goto done;
+    if (!text || !plain) {
+        result->status = "execution_error"; result->message = "Cannot allocate bounded prompt buffers";
+        goto done;
+    }
     for (unsigned int poll = 0; poll < SSH_POLLS && !stopped(context, 0); ++poll) {
+        cdx_prompt_action action;
         int progress = read_terminal(context, text, SSH_LOGIN_BYTES, &size);
-        if (progress < 0) break;
-        memcpy(plain, text, size + 1u); terminal_text(plain);
-        if (strstr(plain, prompt)) { success = 1; break; }
-        if (*password_prompt && strstr(plain, password_prompt)) {
-            if (sent_password || !password || strpbrk(password, "\r\n")) {
-                context->result->status = "authentication_failed"; context->result->message = "Interactive password prompt could not be satisfied"; break;
-            }
-            if (!write_channel(context, password, strlen(password)) || !write_channel(context, "\n", 1)) break;
-            sent_password = 1; size = 0; text[0] = 0;
-        } else if (strstr(plain, "yes/no") || strstr(plain, "continue connecting")) {
-            context->result->status = "host_key_required"; context->result->message = "The bastion must verify the selected target's host key; confirmation is not automated"; break;
+        if (progress < 0) {
+            if (!strcmp(result->status, "connection_error")) result->error_kind = "prompt_channel_closed";
+            break;
         }
-        if (!progress && stopped(context, 1)) break;
+        if (!progress) {
+            if (stopped(context, 1)) break;
+            continue;
+        }
+        memcpy(plain, text, size + 1u);
+        action = cdx_terminal_prompt(plain, prompt, password_prompt, sent_password);
+        if (action == CDX_PROMPT_WAIT) continue;
+        if (action == CDX_PROMPT_READY) { success = 1; break; }
+        if (action == CDX_PROMPT_DENIED) {
+            result->status = "access_denied"; result->error_kind = "bastion_access_denied";
+            result->message = "Bastion denied access to the selected asset"; break;
+        }
+        if (action == CDX_PROMPT_HOST_KEY) {
+            result->status = result->error_kind = "host_key_required";
+            result->message = "The bastion must verify the selected target's host key; confirmation is not automated"; break;
+        }
+        if (action == CDX_PROMPT_REPEATED || !password || strpbrk(password, "\r\n")) {
+            result->status = "authentication_failed";
+            result->error_kind = sent_password ? "prompt_repeated" : "credential_unavailable";
+            result->message = "Interactive challenge could not be satisfied"; break;
+        }
+        if (!write_channel(context, password, strlen(password)) || !write_channel(context, "\n", 1)) break;
+        sent_password = 1; size = 0; text[0] = 0;
     }
 done:
+    if (!success && !strcmp(result->status, "timed_out"))
+        result->error_kind = sent_password ? "prompt_timeout_after_response" : "prompt_timeout";
     if (text) { SecureZeroMemory(text, SSH_LOGIN_BYTES); free(text); }
     if (plain) { SecureZeroMemory(plain, SSH_LOGIN_BYTES); free(plain); }
     return success;
@@ -687,6 +740,133 @@ static char *selection_text(ssh_context *context) {
     return text;
 }
 
+typedef enum { GATE_MENU, GATE_SELECT, GATE_ASSET, GATE_ROOT, GATE_UID } gate_stage;
+
+static int gate_failure(ssh_context *c, const char *kind) {
+    c->result->status = !strcmp(kind, "bastion_access_denied") ? "access_denied" :
+                        !strcmp(kind, "host_key_required") ? "host_key_required" : "authentication_failed";
+    c->result->error_kind = kind;
+    c->result->message = "GateShell did not confirm the requested identity; no script dispatched";
+    return 0;
+}
+
+static int gate_row(const char *text, const char *index, const cdx_ssh_endpoint *target, const char *user) {
+    char label[16], address[96], position[16];
+    const char *row, *at, *protocol;
+    (void)snprintf(label, sizeof(label), "%03u:", (unsigned)strtoul(index, NULL, 10));
+    (void)snprintf(position, sizeof(position), "%s/", index);
+    (void)snprintf(address, sizeof(address), "%s:%u", target->host, target->port);
+    row = strstr(text, label);
+    if (!row) return 0;
+    const char *cursor = strstr(row, position);
+    if (!cursor || (cursor != row && cursor[-1] >= '0' && cursor[-1] <= '9')) return 0;
+    if (row != text && row[-1] >= '0' && row[-1] <= '9') return -1;
+    at = strstr(row, address);
+    if (!at || at - row > 192 || at[-1] != ' ') return -1;
+    /* The terminal uses cursor moves, not LF, between adjacent menu rows. */
+    if (row[strlen(label)] != ' ' || at[strlen(address)] != ' ' || at >= cursor) return -1;
+    const char *separator = strstr(row + strlen(label), ": ");
+    if (separator && separator < at) return -1;
+    protocol = at + strlen(address);
+    protocol += strspn(protocol, " ");
+    if (strncmp(protocol, "ssh ", 4u)) return -1;
+    protocol += 4u;
+    protocol += strspn(protocol, " ");
+    return !strncmp(protocol, user, strlen(user)) && strchr(" \t\r\n", protocol[strlen(user)]) ? 1 : -1;
+}
+
+static int gate_wait(ssh_context *c, gate_stage step, const char *value) {
+    char *raw = calloc(SSH_LOGIN_BYTES, 1), *plain = calloc(SSH_LOGIN_BYTES, 1);
+    size_t size = 0;
+    int responded = 0, ok = 0;
+    const cdx_ssh_endpoint *target = &c->request->target;
+    const ssh_secret *secret = step == GATE_ROOT ? &c->su_secret : &c->target_secret;
+    if (!raw || !plain) goto done;
+    for (unsigned int i = 0; i < SSH_POLLS && !stopped(c, 0); ++i) {
+        int progress = read_terminal(c, raw, SSH_LOGIN_BYTES, &size);
+        if (progress < 0) { c->result->error_kind = "prompt_channel_closed"; break; }
+        if (!progress) { if (stopped(c, 1)) break; continue; }
+        memcpy(plain, raw, size + 1u);
+        cdx_terminal_text(plain);
+        if (strstr(plain, "SSO_PERMISSION_DENIED")) { gate_failure(c, "bastion_access_denied"); break; }
+        if (strstr(plain, "yes/no") || strstr(plain, "continue connecting")) { gate_failure(c, "host_key_required"); break; }
+        if (step == GATE_MENU) {
+            if (strstr(plain, ":{number}") && strstr(plain, "0/")) { ok = 1; break; }
+            continue;
+        }
+        if (step == GATE_SELECT) {
+            int match = gate_row(plain, value, target, c->target_secret.user);
+            if (match < 0) { gate_failure(c, "asset_mismatch"); break; }
+            if (match) { ok = 1; break; }
+            continue;
+        }
+        if (step == GATE_UID) {
+            char passed[80], denied[80];
+            (void)snprintf(passed, sizeof(passed), "\nCDX_UID_%s:0\n", value);
+            (void)snprintf(denied, sizeof(denied), "\nCDX_UID_%s:1\n", value);
+            if (strstr(plain, passed)) { ok = 1; break; }
+            if (strstr(plain, denied)) { gate_failure(c, "uid_not_root"); break; }
+            continue;
+        }
+        const char *line = strrchr(plain, '\n');
+        line = line ? line + 1u : plain;
+        size_t n = strlen(line);
+        if (strstr(line, "Verification code") || strstr(line, "验证码") || strstr(line, "one-time")) {
+            gate_failure(c, "verification_required"); break;
+        }
+        if (strstr(line, "Permission denied") || strstr(line, "Authentication failure") || strstr(line, "认证失败")) {
+            gate_failure(c, "authentication_rejected"); break;
+        }
+        if (cdx_prompt_suffix(line, n, "Password:") || cdx_prompt_suffix(line, n, "密码：") ||
+            cdx_prompt_suffix(line, n, "密码:") || cdx_prompt_suffix(line, n, "口令：")) {
+            if (responded) { gate_failure(c, "prompt_repeated"); break; }
+            if (step == GATE_ASSET) {
+                char expected[352];
+                (void)snprintf(expected, sizeof(expected), "[%s@%s:%u] ", secret->user, target->host, target->port);
+                if (!strstr(line, expected)) { gate_failure(c, "asset_mismatch"); break; }
+            }
+            if (!write_channel(c, secret->password, strlen(secret->password)) || !write_channel(c, "\r", 1)) break;
+            responded = 1;
+            size = 0;
+            continue;
+        }
+        if (strchr(line, '@') && !strstr(line, "GateShell") &&
+            (cdx_prompt_suffix(line, n, "#") || (step == GATE_ASSET && cdx_prompt_suffix(line, n, "$")))) {
+            ok = 1; break;
+        }
+    }
+done:
+    if (!ok && !strcmp(c->result->status, "timed_out"))
+        c->result->error_kind = responded ? "prompt_timeout_after_response" : "prompt_timeout";
+    if (raw) { SecureZeroMemory(raw, SSH_LOGIN_BYTES); free(raw); }
+    if (plain) { SecureZeroMemory(plain, SSH_LOGIN_BYTES); free(plain); }
+    return ok;
+}
+
+static int gate_login(ssh_context *c, const char *token) {
+    const char *index = c->request->interaction.asset_index;
+    char line[256];
+    index += strspn(index, "0");
+    if (!gate_wait(c, GATE_MENU, NULL) || !write_channel(c, ":", 1)) return 0;
+    for (unsigned int i = 0; i < 25u; ++i) if (stopped(c, 1)) return 0;
+    c->result->stage = "asset_selection";
+    if (!write_channel(c, index, strlen(index)) || !write_channel(c, "\r", 1) ||
+        !gate_wait(c, GATE_SELECT, index)) return 0;
+    c->result->asset_selected = 1;
+    c->result->stage = "interactive_login";
+    if (!write_channel(c, "\r", 1) || !gate_wait(c, GATE_ASSET, NULL)) return 0;
+    c->result->target_authenticated = 1;
+    c->result->stage = "elevation";
+    if (strcmp(c->target_secret.user, "root") &&
+        (!write_channel(c, "su - root\r", 10u) || !gate_wait(c, GATE_ROOT, NULL))) return 0;
+    c->result->stage = "uid_check";
+    (void)snprintf(line, sizeof(line),
+        "test \"$(id -u)\" = 0; printf '\\n%%s%%s:%%d\\n' 'CDX_UID_' '%s' \"$?\"\r", token);
+    if (!write_channel(c, line, strlen(line)) || !gate_wait(c, GATE_UID, token)) return 0;
+    c->result->root_verified = 1;
+    return 1;
+}
+
 static int run_interaction(ssh_context *context) {
     const cdx_ssh_request *request = context->request;
     const cdx_ssh_interaction *interaction = &request->interaction;
@@ -696,67 +876,69 @@ static int run_interaction(ssh_context *context) {
     unsigned char random[16];
     size_t size = 0, capacity = request->output_limit_bytes + 4096u;
     int rc, success = 0;
-    cdx_ssh_endpoint su = {"127.0.0.1", 22u, "root", interaction->su_credential, "", ""};
-    result->stage = "interactive_login";
-    if (!load_secret(context, &request->target, &context->target_secret) || !open_channel(context, context->bastion)) goto done;
+    cdx_ssh_endpoint su = {"127.0.0.1", 22u, "root", interaction->su_credential, "", "", 0, NULL};
+    result->stage = "interactive_menu";
+    if ((!gate(request) && !load_secret(context, &request->target, &context->target_secret)) ||
+        !open_channel(context, context->bastion)) goto done;
     do {
         if (stopped(context, 0)) goto done;
-        rc = libssh2_channel_request_pty(context->channel, "xterm");
+        rc = libssh2_channel_request_pty_ex(context->channel, "xterm", 5u, NULL, 0, 160, 50, 1200, 1000);
     } while (rc == LIBSSH2_ERROR_EAGAIN && !stopped(context, 1));
     if (rc) goto done;
     do {
         if (stopped(context, 0)) goto done;
         rc = libssh2_channel_shell(context->channel);
     } while (rc == LIBSSH2_ERROR_EAGAIN && !stopped(context, 1));
-    if (rc || !wait_prompt(context, interaction->ready_prompt, "", NULL)) goto done;
-    selection = selection_text(context);
-    if (!selection || !write_channel(context, interaction->selection_prefix, strlen(interaction->selection_prefix))) goto done;
-    if (*interaction->selection_prefix && stopped(context, 1)) goto done;
-    if (!write_channel(context, selection, strlen(selection)) || !write_channel(context, "\r", 1) ||
-        !wait_prompt(context, interaction->shell_prompt, interaction->password_prompt, context->target_secret.password)) goto done;
-    if (*interaction->su_credential) {
-        result->stage = "elevation";
-        if (!load_secret(context, &su, &context->su_secret) || !write_channel(context, "su - root\n", 10u) ||
-            !wait_prompt(context, interaction->root_prompt, interaction->su_password_prompt, context->su_secret.password)) goto done;
-    }
-    if (BCryptGenRandom(NULL, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG)) goto done;
+    if (rc || BCryptGenRandom(NULL, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG)) goto done;
     for (size_t i = 0; i < sizeof(random); ++i) (void)snprintf(token + 2u*i, 3u, "%02x", (unsigned int)random[i]);
+    if (gate(request)) {
+        if (!gate_login(context, token)) goto done;
+    } else {
+        if (!wait_prompt(context, interaction->ready_prompt, "", NULL)) goto done;
+        result->stage = "interactive_login";
+        selection = selection_text(context);
+        if (!selection || !write_channel(context, interaction->selection_prefix, strlen(interaction->selection_prefix))) goto done;
+        if (*interaction->selection_prefix && stopped(context, 1)) goto done;
+        if (!write_channel(context, selection, strlen(selection)) || !write_channel(context, "\r", 1) ||
+            !wait_prompt(context, interaction->shell_prompt, interaction->password_prompt, context->target_secret.password)) goto done;
+        if (*interaction->su_credential) {
+            result->stage = "elevation";
+            if (!load_secret(context, &su, &context->su_secret) || !write_channel(context, "su - root\n", 10u) ||
+                !wait_prompt(context, interaction->root_prompt, interaction->su_password_prompt, context->su_secret.password)) goto done;
+        }
+    }
+    result->stage = "interactive_ready";
     (void)snprintf(ready, sizeof(ready), "CDX_READY_%s", token);
     (void)snprintf(begin, sizeof(begin), "CDX_BEGIN_%s", token);
     (void)snprintf(end, sizeof(end), "CDX_DONE_%s:", token);
     /* Split tokens so an echoed command cannot impersonate its reply. */
-    (void)snprintf(line, sizeof(line), "stty -echo; printf '\\n%%s%%s\\n' 'CDX_READY_' '%s'\n", token);
-    if (!write_channel(context, line, strlen(line)) || !wait_prompt(context, ready, "", NULL)) goto done;
+    (void)snprintf(line, sizeof(line), "stty -echo && printf '\\n%%s%%s\\n' 'CDX_READY_' '%s'\n", token);
+    if (!write_channel(context, line, strlen(line)) || !wait_prompt(context, ready, NULL, NULL)) goto done;
     command = (char *)calloc(CDX_SSH_MAX_SCRIPT + 1024u, 1);
     transcript = (char *)calloc(capacity, 1);
     if (!command || !transcript) goto done;
     (void)snprintf(command, CDX_SSH_MAX_SCRIPT + 1024u,
-        "printf '%%s%%s\\n' 'CDX_BEGIN_' '%s'; bash -s <<'CDX_EOF_%s'\n%s%s\nCDX_EOF_%s\ncdx_result=$?; printf '\\n%%s%%s:%%d\\n' 'CDX_DONE_' '%s' \"$cdx_result\"\n",
+        "{ bash -s <<'CDX_EOF_%s'\nprintf '\\n%%s%%s\\n' 'CDX_BEGIN_' '%s'\n%s%s\nCDX_EOF_%s\ncdx_result=$?; printf '\\n%%s%%s:%%d\\n' 'CDX_DONE_' '%s' \"$cdx_result\"; }\n",
         token, token, request->require_root ? "test \"$(id -u)\" -eq 0 || exit 77\n" : "", request->script, token, token);
     result->stage = "execute"; result->remote_command_started = 1;
     if (!write_channel(context, command, strlen(command))) goto done;
     for (unsigned int poll = 0; poll < SSH_POLLS && !stopped(context, 0); ++poll) {
-        char *start, *finish;
+        const char *body;
+        size_t length;
+        int exit_code;
         int progress = read_terminal(context, transcript, capacity, &size);
         if (progress < 0) break;
-        start = strstr(transcript, begin); finish = start ? strstr(start + strlen(begin), end) : NULL;
-        if (start && finish) {
-            char *number_end;
-            long exit_code;
-            start = strchr(start, '\n');
-            exit_code = strtol(finish + strlen(end), &number_end, 10);
-            if (!start || !*number_end || (*number_end != '\r' && *number_end != '\n')) continue;
-            if (exit_code < 0 || exit_code > 255) break;
-            ++start;
-            if (finish > start && finish[-1] == '\n') --finish;
-            if (finish > start && finish[-1] == '\r') --finish;
-            if (!append_output(context, 0, start, (size_t)(finish - start))) break;
-            result->exit_code = (int)exit_code; result->exit_code_known = 1;
+        if (progress && cdx_terminal_result(transcript, begin, end, &body, &length, &exit_code)) {
+            if (!append_output(context, 0, body, length)) break;
+            result->exit_code = exit_code; result->exit_code_known = 1;
             result->status = exit_code ? "failed" : "completed"; result->message = "Interactive remote command exited; PTY output combines stdout and stderr";
             success = 1; break;
         }
         if (!progress && stopped(context, 1)) break;
     }
+    if (!result->exit_code_known && !result->error_kind &&
+        (!strcmp(result->status, "connection_error") || !strcmp(result->status, "timed_out")))
+        result->error_kind = "completion_missing";
 done:
     free(selection);
     if (command) { SecureZeroMemory(command, CDX_SSH_MAX_SCRIPT + 1024u); free(command); }

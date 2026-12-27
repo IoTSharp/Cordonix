@@ -1,4 +1,26 @@
-# Cordonix 0.10.0
+# Cordonix 0.11.0
+
+Windows native SSH now supports [numbered USM GateShell logins](native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault).
+Use a trusted profile and `require_root=true`. Cordonix reads the existing
+CurrentUser DPAPI vault, verifies the menu selection and checks the UID
+before dispatch. Login prompts stay out of the command output. Check
+`remote_outcome` and `exit_code` before repeating an operation.
+
+The Windows release combines WinCNG with static OpenSSL for Ed25519 host
+verification and unencrypted OpenSSH Ed25519 key files. Native SSH also
+accepts a selected local agent identity and existing known_hosts records.
+Verify `native_ssh_crypto=hybrid` in the connected Windows `tool_info`.
+The Windows CLI accepts one operation on stdin with `cdx.exe --request -`.
+
+[Named profiles and backend selection](native-ssh.md) are available on
+Windows and Linux. Windows MCP adds optional native connection reuse and
+loopback forwarding. [OpenSSH SFTP](native-sftp.md) supports streaming
+and recursive transfers up to 64 MiB. Linux uses system OpenSSH.
+
+After [updating](install-update.md), check the version and the actual
+`ssh` and `sftp` schemas on a fresh MCP connection.
+
+## Cordonix 0.10.0
 
 Select [system OpenSSH](native-ssh.md) with `backend=openssh` and
 `action=execute` to reuse a trusted host alias, Ed25519 identity or SSH

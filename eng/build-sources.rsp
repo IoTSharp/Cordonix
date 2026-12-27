@@ -18,6 +18,7 @@ src\cdx-core\ssh_client.c
 src\cdx-core\sftp_client.c
 src\cdx-core\sftp_tree.c
 src\cdx-core\ssh_win32.c
+src\cdx-core\ssh_identity_win32.c
 src\cdx-core\ssh_tunnel_win32.c
 src\cdx-core\sftp_win32.c
 src\cdx-core\proxy_win32.c

@@ -15,6 +15,7 @@ const char *cdx_ssh_select_backend(const cdx_ssh_request *r, const char **reason
     }
     if (r->action && !strcmp(r->action, "probe")) *reason = "host_key_probe";
     else if (r->route && strcmp(r->route, "direct")) *reason = "native_route";
+    else if (t->agent) *reason = "native_agent";
     else if (supplied(t->credential)) *reason = "credential_alias";
     else if (supplied(t->host_key_sha256)) *reason = "pinned_host";
     else if (r->known_hosts_path) { *reason = "known_hosts"; return "openssh"; }
@@ -38,6 +39,7 @@ static int literal_file(const char *path) {
 static const char *openssh_error(const cdx_ssh_request *request) {
     const cdx_ssh_endpoint *target = &request->target;
     const cdx_ssh_forward *f = request->forward;
+    if (target->agent || supplied(target->agent_key_sha256)) return "Explicit agent selection requires native SSH";
     if (request->reuse_ms) return "Connection reuse requires native Windows SSH";
     if (f && (request->sftp || supplied(request->script) || request->require_root ||
         !valid_name(f->remote_host, 253u, 1) || !f->remote_port || f->remote_port > 65535u ||
@@ -203,8 +205,8 @@ void cdx_ssh_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
     if (request) {
         const char *reason, *selected = cdx_ssh_select_backend(request, &reason);
         if (!strcmp(selected, "native")) {
-            if (request->known_hosts_path)
-                result->message = "known_hosts_path conflicts with native host trust";
+            if (request->known_hosts_path && !literal_file(request->known_hosts_path))
+                result->message = "Supply an existing absolute known_hosts file.";
             else cdx_ssh_native_execute(request, result);
         } else if (!strcmp(selected, "openssh")) {
             const char *error = openssh_error(request);

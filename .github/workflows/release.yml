@@ -41,12 +41,14 @@ jobs:
   windows:
     needs: version
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
       id-token: write
       attestations: write
     env:
+      CDX_SSH_CRYPTO: hybrid
+      VCPKG_MAX_CONCURRENCY: '3'
       CDX_VERSION: ${{ needs.version.outputs.version }}
       SOURCE_DATE_EPOCH: '0'
       CDX_REQUIRE_CLEAN_BUILD: '1'
@@ -57,6 +59,15 @@ jobs:
       - name: Prepare pinned external ripgrep on Windows
         shell: pwsh
         run: ./eng/prepare-ripgrep.ps1 -Destination "$env:RUNNER_TEMP/cordonix-ripgrep-15.2.0"
+      - name: Install manifest-pinned static OpenSSL for native Ed25519
+        shell: pwsh
+        working-directory: eng
+        timeout-minutes: 30
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'build/ssh-deps'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          vcpkg install --triplet=x64-windows-static "--x-install-root=$root/installed" "--x-buildtrees-root=$root/buildtrees" "--x-packages-root=$root/packages" "--downloads-root=$root/downloads"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile and test Windows C11
         shell: cmd
         run: eng\test.cmd

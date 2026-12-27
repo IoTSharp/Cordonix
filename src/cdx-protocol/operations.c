@@ -1,4 +1,5 @@
 #include "cdx/operations.h"
+#include "cdx/ssh.h"
 #include "execution_templates.h"
 #include "cdx/process.h"
 #include "cdx/document.h"
@@ -1856,6 +1857,11 @@ void cdx_call_with_session(const char *operation, const cdx_json *request, int a
         cdx_json_raw(output, ",\"commit_checks\":"); cdx_json_uint(output, commit_checks);
         cdx_json_raw(output, ",\"build_revision\":\"" CDX_BUILD_REVISION "\",\"build_dirty\":");
         cdx_json_raw(output, CDX_BUILD_DIRTY < 0 ? "null" : CDX_BUILD_DIRTY ? "true" : "false");
+#ifdef _WIN32
+        const char *crypto = cdx_native_ssh_crypto();
+        cdx_json_raw(output, ",\"native_ssh_crypto\":");
+        cdx_json_quote(output, crypto, strlen(crypto));
+#endif
         if (catalog && catalog->profile) {
             size_t i;
             cdx_json_raw(output, ",\"tool_profile\":");

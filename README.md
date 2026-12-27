@@ -1,11 +1,19 @@
 # Cordonix
 
-**SSH in the development build** · [Select a backend or reuse a named profile](docs/native-ssh.md).
+**Cordonix 0.11.0 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
 `ssh` and `sftp` default to `auto`. On Windows MCP, pass `reuse_ms` on
 each native execute or SFTP call to [reuse a verified connection](docs/native-ssh.md#reuse-a-verified-connection).
 Each call opens a fresh channel. Both backends support Windows loopback
 forwarding. OpenSSH streams files and trees up to 64 MiB with strict host
 verification. Check the connected schema before using development fields.
+For [interactive bastions](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion),
+check `stage`, `error_kind` and `remote_outcome` before diagnosing a login failure.
+Windows native SSH supports [known_hosts and agent identities](docs/native-ssh.md#native-windows-identity-and-host-trust)
+and [numbered USM GateShell profiles](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault).
+Use `cdx.exe --request -` for one JSON request on stdin.
+The hybrid Windows build retains WinCNG and adds project-local static OpenSSL
+for Ed25519 host keys and unencrypted Ed25519 key files. Use
+`CDX_SSH_CRYPTO=wincng` for a CNG-only build. Check `native_ssh_crypto` in Windows `tool_info`.
 
 **Cordonix 0.9.1 · Windows SFTP** · [Upload, download or compare files and directories](docs/native-sftp.md)
 by passing `local_path` and remote `path`. Set `recursive=true` for a directory.
@@ -131,7 +139,7 @@ Cordonix is a development MVP. Windows has first-party Codex usage evidence; Lin
 | Windows process core | 35 checks passed locally, including isolated child environments | Broader application and long-running workload coverage continues |
 | Encoding and memory document core | 36 core checks plus 25 integration/encoding edge checks passed locally | External tools read disk; they do not see uncommitted memory revisions |
 | CLI and MCP | `full` advertises 41 tools by default, `local-code` offers 33 and `codex` offers 32. See HANDOFF.md for the integration checks. | Installed-client adoption, protocol migration and Codex UI rendering have separate gates |
-| Native SSH client | Windows loopback protocol 27/27; repeated on an AddressSanitizer client; static libssh2 with CNG | Deployed bastions NOT_RUN; Linux SSH NOT_SUPPORTED; current backend excludes Ed25519 |
+| Native SSH client | Windows hybrid build supports Ed25519, WinCNG, agent identities and audited menus | Linux uses system OpenSSH. Native GateShell requires an authorized profile. |
 | New text files | 20 native checks on each platform plus eight shared MCP checks | Existing paths are never overwritten and parent directories must exist |
 | Linux | Earlier CI evidence includes 276 checks with full Git/rg adapters; the October 31 WSL rerun passed 102 MCP checks and 17/17 Git adapter checks while marking rg `NOT_RUN` because native rg is absent | Model-backed Linux Codex calls still need authentication. Other distributions and longer soak are separate |
 | Windows/Linux portable packages | v0.3.1 ZIP/tar.gz, checksums, clean build revision, official SPDX validation and independently verified OIDC provenance | Windows Authenticode and broader target environments retain separate gates; published tags/assets remain immutable |
