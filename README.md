@@ -1,6 +1,6 @@
 # Cordonix
 
-**Cordonix 0.11.0 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
+**Cordonix 0.11.1 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
 `ssh` and `sftp` default to `auto`. On Windows MCP, pass `reuse_ms` on
 each native execute or SFTP call to [reuse a verified connection](docs/native-ssh.md#reuse-a-verified-connection).
 Each call opens a fresh channel. Both backends support Windows loopback
@@ -24,6 +24,7 @@ copied bytes. Use `compare` to check an existing pair without writing.
 
 The native C11 CLI now supports [receipt summaries and strict per-stream decoding](docs/mcp-tool-guide.md#output-encoding-and-process-failures).
 Choose one declared encoding for each execution and check the process result and each stream separately before considering any retry.
+Single-program captures and native SSH execution accept up to 8 MiB for verbose build or service logs. Use summary execution with a new capture path for large local builds. Ordered batches and inline SFTP reads keep smaller response budgets.
 
 **Current source** · Choose a [command template](docs/mcp-tool-guide.md#command-templates)
 or pass a literal argument array through MCP or

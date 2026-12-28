@@ -455,7 +455,8 @@ explicit CP936/GBK decoding is supported. Decoding failures retain Base64
 bytes and the independent remote result.
 
 Default timeout is 30 seconds, maximum five minutes. Default combined output
-budget is 64 KiB, maximum 256 KiB. Nonblocking protocol loops check a shared
+budget is 64 KiB, maximum 8 MiB for SSH execution. Inline SFTP reads remain
+bounded at 256 KiB. Nonblocking protocol loops check a shared
 deadline, cancellation and a 60000-step limit, with 10 ms backoff. Local
 cleanup has an additional two-second bound. Authentication transcripts and
 secret material are not included in results.

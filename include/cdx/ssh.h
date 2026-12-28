@@ -7,7 +7,8 @@
 #include <stdint.h>
 
 #define CDX_SSH_MAX_SCRIPT 65536u
-#define CDX_SSH_MAX_OUTPUT 262144u
+#define CDX_SSH_MAX_OUTPUT (8u * 1024u * 1024u)
+#define CDX_SSH_INLINE_MAX_OUTPUT 262144u
 
 typedef struct cdx_ssh_endpoint {
     const char *host;

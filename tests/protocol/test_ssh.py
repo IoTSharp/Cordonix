@@ -617,6 +617,8 @@ def main():
                 check("output limit retains unknown remote outcome", result["status"] == "output_limit" and result["remote_outcome"] == "unknown" and len(result["stdout"]) <= 8, result)
                 result = client.call(dict(direct, script="yes x | head -c 131072\n", output_limit_bytes=131072, timeout_ms=10000))
                 check("long SSH stdout drains in chunks and returns", result["status"] == "completed" and result["remote_outcome"] == "known" and len(result["stdout"]) == 131072, result)
+                result = client.call(dict(direct, script="yes x | head -c 300000\n", output_limit_bytes=300000, timeout_ms=10000))
+                check("SSH capture accepts output above the former 256 KiB limit", result["status"] == "completed" and result["remote_outcome"] == "known" and len(result["stdout"]) == 300000, result)
                 result = client.call(dict(direct, script="sleep 1\nprintf late\n", timeout_ms=500))
                 check("timeout closes local resources and retains unknown remote outcome", result["status"] == "timed_out" and result["remote_outcome"] == "unknown" and result["cleanup_complete"], result)
                 result = client.call(dict(direct, script="sleep 1\nprintf late\n"), cancel=True)

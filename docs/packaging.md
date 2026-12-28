@@ -1,6 +1,6 @@
 # Windows / Linux 便携包与双平台发布
 
-0.11.0 在两个平台的包中都增加了 GateShell 配置示例。Windows 正式包启用
+0.11.1 在两个平台的包中都增加了 GateShell 配置示例，并提高了单程序和原生 SSH 的日志捕获上限。Windows 正式包启用
 [混合加密后端](native-ssh.md#build-the-windows-release-with-ed25519)，
 包含 OpenSSL 许可文件及 78 个载荷文件，Linux 包包含 77 个载荷文件。
 Windows 归档验收会比对二进制的 `native_ssh_crypto` 与构建来源记录。

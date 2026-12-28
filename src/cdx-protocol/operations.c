@@ -31,6 +31,7 @@
 #define CDX_BATCH_DEFAULT_TOTAL_BYTES (1024u * 1024u)
 #define CDX_BATCH_DEFAULT_OUTPUT_BYTES (4u * 1024u * 1024u)
 #define CDX_BATCH_RESPONSE_RESERVE 1024u
+#define CDX_EXECUTION_OUTPUT_MAX_BYTES (8u * 1024u * 1024u)
 
 typedef struct text_read_options {
     size_t start_line, line_count, max_bytes, tail_lines;
@@ -1213,8 +1214,8 @@ static const char *prepare_execution(const cdx_json *json, int arguments, cdx_ca
     }
     request->timeout_ms = (uint32_t)integer_arg(json, arguments, "timeout_ms", 30000, CDX_MAX_TIMEOUT_MS, &valid);
     if (!valid || !request->timeout_ms) return "timeout_ms must be an integer in 1..1800000";
-    request->output_limit_bytes = (size_t)integer_arg(json, arguments, "output_limit_bytes", 32768, 262144, &valid);
-    if (!valid || !request->output_limit_bytes) return "output_limit_bytes must be an integer in 1..262144";
+    request->output_limit_bytes = (size_t)integer_arg(json, arguments, "output_limit_bytes", 32768, CDX_EXECUTION_OUTPUT_MAX_BYTES, &valid);
+    if (!valid || !request->output_limit_bytes) return "output_limit_bytes must be an integer in 1..8388608";
     stdin_text = string_arg(json, arguments, "stdin", "", &valid);
     if (!valid) return "stdin must be a UTF-8 string";
     encoding = string_arg(json, arguments, "output_encoding", "utf-8", &valid);

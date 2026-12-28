@@ -1,4 +1,8 @@
-# Cordonix 0.11.0
+# Cordonix 0.11.1
+
+Single-program execution and native SSH now accept up to 8 MiB of combined
+captured output. Large builds should use summary mode with a new capture path.
+Ordered execution batches and inline SFTP reads retain their smaller budgets.
 
 Windows native SSH now supports [numbered USM GateShell logins](native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault).
 Use a trusted profile and `require_root=true`. Cordonix reads the existing

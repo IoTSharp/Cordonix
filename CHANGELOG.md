@@ -1,5 +1,12 @@
 # Cordonix Changelog
 
+## 0.11.1 - 2026-12-28
+
+- Increased the single-program capture ceiling and native SSH combined capture
+  ceiling to 8 MiB for verbose build and remote-service diagnostics. Ordered
+  execution batches retain their 256 KiB aggregate budget, and inline SFTP
+  reads retain their 256 KiB cap.
+
 ## 0.11.0 - 2026-12-28
 
 - Native Windows SSH and SFTP can use an existing known_hosts file or an

@@ -2434,7 +2434,7 @@ static void execution_validation_cases(wire_client *client, int pilot) {
         {"{\"program\":\"other-git\",\"cwd\":\"x\",\"args\":[],\"expect_stdout_line\":\"\"}", "expect_stdout_line requires git or git.exe"},
         {"{\"args\":[],\"auto_output_budget\":false}", "auto_output_budget requires steps"},
         {"{\"steps\":[{}],\"auto_output_budget\":1}", "auto_output_budget must be a boolean"},
-        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_limit_bytes\":262145}", "output_limit_bytes must be an integer in 1..262144"},
+        {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":[],\"output_limit_bytes\":8388609}", "output_limit_bytes must be an integer in 1..8388608"},
         {"{\"program\":false}", "program must be an absolute executable path string"},
         {"{\"program\":\"x\",\"cwd\":null}", "cwd must be an absolute directory path string"},
         {"{\"program\":\"x\",\"cwd\":\"x\",\"args\":\"private\"}", "args must be an array of strings, use [] for no arguments"},
@@ -3445,7 +3445,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (!*help || !schema_documented(&response, schema, 0, &remaining)) schemas_valid = 0;
             if (string_is(&response, tool, "name", "execute_program")) {
                 execution_title = string_is(&response, tool, "title", "执行本地程序");
-                execution_help = strstr(help, "1..8") && strstr(help, "262144") && strstr(help, "32768") &&
+                execution_help = strstr(help, "1..8") && strstr(help, "8388608") && strstr(help, "262144") && strstr(help, "32768") &&
                     strstr(help, "steps") && strstr(help, "timeout_ms");
                 record("MCP single and sequential execution expose eight templates and strict output encodings", execution_template_schema(&response, schema));
             }

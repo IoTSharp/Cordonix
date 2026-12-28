@@ -1,5 +1,13 @@
 # Cordonix Roadmap
 
+## Bounded verbose output
+
+Single-program execution and native SSH now accept up to 8 MiB of combined
+captured output. Use summary execution with a capture log for large builds.
+Ordered execution batches and inline SFTP reads keep their smaller response
+budgets. Validate the new ceiling through the Windows C11 gate and a fresh
+runtime connection before adoption by an installed client.
+
 ## SSH in 0.11.0
 
 The [SSH contract](docs/native-ssh.md) includes automatic client selection,

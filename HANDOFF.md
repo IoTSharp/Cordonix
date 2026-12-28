@@ -1,5 +1,14 @@
 # Handoff
 
+## Verbose build and SSH output
+
+The source tree raises the single-program and native SSH combined capture
+ceiling to 8 MiB. Ordered execution batches remain capped at 256 KiB in total,
+and inline SFTP reads remain capped at 256 KiB. For a verbose build, use
+summary mode, a new capture path and an explicit output limit that fits the
+expected log. Check output truncation, capture status and the child exit result
+independently.
+
 ## SSH in 0.11.0
 
 Use [GateShell](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault) for

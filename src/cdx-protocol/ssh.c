@@ -269,7 +269,8 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     request.route = text_field(source, connection, "route", "direct", &valid);
     request.script = text_field(json, arguments, "script", "", &valid);
     request.timeout_ms = number_field(json, arguments, "timeout_ms", 30000u, 300000u, &valid);
-    request.output_limit_bytes = number_field(json, arguments, "output_limit_bytes", 65536u, CDX_SSH_MAX_OUTPUT, &valid);
+    request.output_limit_bytes = number_field(json, arguments, "output_limit_bytes", 65536u,
+        sftp ? CDX_SSH_INLINE_MAX_OUTPUT : CDX_SSH_MAX_OUTPUT, &valid);
     request.cancellation = cancellation;
     request.proxy = text_field(source, connection, "proxy", "auto", &valid);
     endpoint(source, connection, "target", &request.target, 1, &valid);
@@ -332,8 +333,11 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     if (sftp && !transfer.local_path) {
         const char *hex = text_field(json, arguments, "data_hex", "", &valid);
         size_t length = strlen(hex);
-        transfer.read_bytes = number_field(json, arguments, "read_bytes", (unsigned int)request.output_limit_bytes,
-            (unsigned int)request.output_limit_bytes, &valid);
+        {
+            unsigned int inline_limit = request.output_limit_bytes > CDX_SSH_INLINE_MAX_OUTPUT ?
+                CDX_SSH_INLINE_MAX_OUTPUT : (unsigned int)request.output_limit_bytes;
+            transfer.read_bytes = number_field(json, arguments, "read_bytes", inline_limit, inline_limit, &valid);
+        }
         node = cdx_json_get(json, arguments, "offset");
         if (node >= 0) {
             double value = json->nodes[node].number;
@@ -530,7 +534,7 @@ void cdx_emit_sftp_tool_schema(cdx_json_output *output) {
         ",\"description\":\"Write bytes as even-length hex; empty creates an empty file.\"},\"allow_write\":{\"type\":\"boolean\",\"default\":false"
         ",\"description\":\"Required true for write, upload or download. No overwrite or merge.\"},\"offset\":{\"type\":\"integer\",\"minimum\":0"
         ",\"maximum\":9007199254740991,\"description\":\"Zero-based remote byte offset; default 0.\",\"default\":0},\"read_bytes\":{\"type\":\"integer\""
-        ",\"minimum\":1,\"maximum\":262144,\"description\":\"Read byte cap; default output_limit_bytes, cannot exceed it.\"}"
+        ",\"minimum\":1,\"maximum\":262144,\"description\":\"Inline read byte cap; default is the smaller of output_limit_bytes and 262144.\"}"
         ",\"timeout_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":300000,\"description\":\"Whole SFTP deadline in milliseconds; default 30000.\""
         ",\"default\":30000},\"output_limit_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":262144"
         ",\"description\":\"Inline reads only. Separate limits for file transfers.\",\"default\":65536},\"profile\":{\"type\":\"string\",\"maxLength\":80"

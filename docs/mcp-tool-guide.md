@@ -206,6 +206,11 @@ on each step. Each executable and working directory must exist before the batch
 starts. A later failure leaves earlier effects in place. Check the individual
 steps before deciding what to do next.
 
+Single-program execution can capture up to 8 MiB in one call. Sequential steps
+keep their combined 256 KiB capture budget. Use summary mode with a new capture
+path for large builds so the returned response stays small. The process still
+has a bounded capture and reports output truncation when that bound is reached.
+
 ## Output encoding and process failures
 
 Default decoding is strict UTF-8. Choose `cp936` or `gbk` when the complete
