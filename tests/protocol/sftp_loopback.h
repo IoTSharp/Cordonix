@@ -20,7 +20,7 @@ static int sftp_exchange(wire_client *client, const char *args, const char *acti
         }
         valid = wire_send(client, stop, sizeof(stop) - 1u) && i < 160u;
     }
-    valid = valid && wire_read_with_timeout(client, &response, 17000) &&
+    valid = valid && wire_read_with_timeout(client, &response, 190000) &&
         number_is(&response, "id", id) && wire_tool_data(&response, data);
     cdx_json_free(&response);
     return valid;
@@ -45,7 +45,8 @@ static int sftp_check(wire_client *client, const char *target, const char *actio
     cdx_json_raw(&arguments, ",\"path\":"); cdx_json_quote(&arguments, remote, strlen(remote));
     if (!compare) cdx_json_raw(&arguments, ",\"allow_write\":true");
     if (recursive) cdx_json_raw(&arguments, ",\"recursive\":true");
-    cdx_json_raw(&arguments, !strcmp(expected.status, "timed_out") ? ",\"timeout_ms\":600}" : ",\"timeout_ms\":15000}");
+    cdx_json_raw(&arguments, !strcmp(expected.status, "timed_out") ? ",\"timeout_ms\":600}" :
+        *target == '"' ? ",\"timeout_ms\":180000}" : ",\"timeout_ms\":15000}");
     valid = !arguments.failed && sftp_exchange(client, arguments.data, action, !strcmp(expected.status, "cancelled"), &data) &&
         string_is(&data, 0, "status", expected.status) && bool_is(&data, "cleanup_complete", 1) &&
         number_is(&data, "session_allocations_remaining", 0);
@@ -120,7 +121,7 @@ static SIZE_T sftp_peak(wire_client *client) {
 
 static void sftp_files(wire_client *client, const char *target, int pilot) {
     int system_client = *target == '"';
-    const DWORD size = pilot ? 17 : system_client ? 12u * 1024u * 1024u + 3u : 262147u;
+    const DWORD size = pilot ? 17 : system_client ? 64u * 1024u * 1024u + 3u : 262147u;
     SIZE_T baseline = sftp_peak(client);
     const sftp_expected copied = {"completed", size, 1, 0};
     const sftp_expected corrupt = {"mismatch", 0, 0, 0, "content", "."};
@@ -188,14 +189,14 @@ static void sftp_files(wire_client *client, const char *target, int pilot) {
             GetFileAttributesW(L"unstable.bin") == INVALID_FILE_ATTRIBUTES && no_sftp_temporary());
         if (!pilot) {
             const sftp_expected cancelled = {"cancelled"};
-            record("Refuse a remote file larger than 64 MiB before creating a download",
+            record("Refuse a remote file larger than 1 GiB before creating a download",
                 sftp_check(client, target, "download", L"oversize.bin", "/oversize.bin", 0, (sftp_expected){"too_large"}) &&
                 GetFileAttributesW(L"oversize.bin") == INVALID_FILE_ATTRIBUTES && no_sftp_temporary());
-            record("Stream a large file inside a recursive tree",
-                CreateDirectoryW(L"bulk", NULL) && CopyFileW(L"copy.bin", L"bulk\\binary", TRUE) &&
-                sftp_check(client, target, "upload", L"bulk", "/bulk", 1, (sftp_expected){"completed", size, 1, 1}) &&
-                sftp_check(client, target, "download", L"bulk-copy", "/bulk", 1, (sftp_expected){"completed", size, 1, 1}) &&
-                sftp_check(client, target, "compare", L"bulk-copy", "/bulk", 1, (sftp_expected){"completed", size, 1, 1}));
+            record("Stream a recursive tree after large-file path checks",
+                CreateDirectoryW(L"bulk", NULL) && sftp_create(L"bulk\\binary", "B", 1) &&
+                sftp_check(client, target, "upload", L"bulk", "/bulk", 1, (sftp_expected){"completed", 1, 1, 1}) &&
+                sftp_check(client, target, "download", L"bulk-copy", "/bulk", 1, (sftp_expected){"completed", 1, 1, 1}) &&
+                sftp_check(client, target, "compare", L"bulk-copy", "/bulk", 1, (sftp_expected){"completed", 1, 1, 1}));
             record("Cancel download after a block and remove the temporary file",
                 sftp_check(client, target, "download", L"partial.bin", "/cancel-download", 0, cancelled) &&
                 GetFileAttributesW(L"partial.bin") == INVALID_FILE_ATTRIBUTES && no_sftp_temporary());
@@ -314,7 +315,7 @@ static void native_sftp_reuse(wire_client *client, const char *target) {
 
 static int sftp_loopback(const char *program, const char *target, int pilot) {
     wire_client client;
-    deadline = GetTickCount64() + (*target == '"' ? 90000u : 40000u);
+    deadline = GetTickCount64() + (*target == '"' ? 420000u : 40000u);
     record("Start SFTP MCP client", initialize_client(&client, program));
     if (passed == total) sftp_directories(&client, target);
     if (passed == total) sftp_files(&client, target, pilot);

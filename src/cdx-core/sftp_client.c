@@ -131,7 +131,7 @@ static int open_source(sftp_stream *s, const cdx_path_char *path) {
         if (!s->tree && s->verify && !strcmp(error, "not_found")) { s->missing = 1; return 1; }
         return local_error(s, error, "Cannot open a regular local source. Directories require recursive=true");
     }
-    if (size > CDX_BINARY_MAX_BYTES) return local_error(s, "too_large", "OpenSSH path transfers are limited to 64 MiB");
+    if (size > CDX_SFTP_MAX_BYTES) return local_error(s, "too_large", "OpenSSH path transfers are limited to 1 GiB");
     if (s->tree && size != s->length) return local_error(s, "file_changed", "Local size changed after enumeration");
     s->length = (size_t)size;
     return 1;
@@ -279,8 +279,8 @@ static int attributes(sftp_stream *s, const unsigned char *p, size_t n) {
     if ((flags & 5u) != 5u || (r->file_permissions & 0170000u) != 0100000u)
         return finish(s, "not_supported", "OpenSSH path transfers require a regular file with size and permissions");
     if (s->missing) return difference(s, "remote_only");
-    if (r->file_size > CDX_BINARY_MAX_BYTES)
-        return finish(s, "too_large", "OpenSSH path transfers are limited to 64 MiB");
+    if (r->file_size > CDX_SFTP_MAX_BYTES)
+        return finish(s, "too_large", "OpenSSH path transfers are limited to 1 GiB");
     if (s->tree && r->file_size != s->length) return difference(s, "size");
     if (s->download && !s->verify) {
         s->length = (size_t)r->file_size;

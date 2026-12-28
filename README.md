@@ -1,10 +1,10 @@
 # Cordonix
 
-**Cordonix 0.11.1 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
+**Cordonix 0.11.2 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
 `ssh` and `sftp` default to `auto`. On Windows MCP, pass `reuse_ms` on
 each native execute or SFTP call to [reuse a verified connection](docs/native-ssh.md#reuse-a-verified-connection).
 Each call opens a fresh channel. Both backends support Windows loopback
-forwarding. OpenSSH streams files and trees up to 64 MiB with strict host
+forwarding. Windows native and OpenSSH stream files and trees up to 1 GiB with strict host
 verification. Check the connected schema before using development fields.
 For [interactive bastions](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion),
 check `stage`, `error_kind` and `remote_outcome` before diagnosing a login failure.
@@ -190,7 +190,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 | `current_time` | Read the native realtime clock as ISO 8601 with a fixed UTC offset (default `+08:00`), without PowerShell or another shell |
 | `ssh` | Native Windows probes, direct, jump, interactive bastions and [local forwarding](docs/native-ssh.md#forward-a-local-port-in-one-windows-mcp-session). OpenSSH for noninteractive execution on Windows and Linux, plus concurrent Windows forwarding. |
 | `http` | Native HTTP/HTTPS requests with WinHTTP, typed headers/body/proxy and bounded asynchronous cancellation |
-| `sftp` | [Transfer and compare](docs/native-sftp.md) files and directory trees with OpenSSH (64 MiB per file or tree) or Windows native SSH (256 MiB). Both support `stat`, bounded `read` and exclusive `write`. |
+| `sftp` | [Transfer and compare](docs/native-sftp.md) files and directory trees with Windows native SSH or OpenSSH (1 GiB per file or tree). Both support `stat`, bounded `read` and exclusive `write`. |
 | `network` | Bounded TCP/Telnet exchange and MQTT 3.1.1 CONNECT/QoS0 PUBLISH |
 | `serial` | Passive COM enumeration/diagnosis and explicitly requested active probes or byte exchange |
 | `phone` | Experimental native Windows pairing/removal, retained connection, SMS, contact pages, call control and bounded waits |

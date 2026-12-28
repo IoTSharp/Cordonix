@@ -1,5 +1,12 @@
 # Cordonix Changelog
 
+## 0.11.2 - 2026-12-28
+
+- Raised the streamed SFTP path-transfer ceiling to 1 GiB per file or tree on
+  Windows native and OpenSSH backends. The transfer remains block-streamed and
+  verified, so the larger ceiling does not turn the MCP response into a file
+  buffer.
+
 ## 0.11.1 - 2026-12-28
 
 - Increased the single-program capture ceiling and native SSH combined capture

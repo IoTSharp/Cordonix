@@ -3452,7 +3452,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (string_is(&response, tool, "name", "read_files")) read_help = strstr(help, "1..32") && strstr(help, "262144");
             if (string_is(&response, tool, "name", "search_text")) search_help = strstr(help, "stat") != NULL;
             if (string_is(&response, tool, "name", "sftp"))
-                sftp_fields = sftp_schema(&response, schema) && strstr(help, "64 MiB per file or tree");
+                sftp_fields = sftp_schema(&response, schema) && strstr(help, "1 GiB per file or tree");
             if (string_is(&response, tool, "name", "ssh")) {
                 int properties = cdx_json_get(&response, schema, "properties");
                 int backend = cdx_json_get(&response, properties, "backend");

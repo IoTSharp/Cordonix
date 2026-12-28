@@ -458,7 +458,7 @@ def openssh_fixture(driver, binary, cwd, port, pilot, native, sftp=False, rotati
     print(f"SSH driver pid={process.pid} parent={os.getpid()} started={time.time()} args={args}", flush=True)
     try:
         child_stdout, child_stderr = process.communicate(
-            timeout=min(95 if sftp else 45, DEADLINE - time.monotonic()))
+            timeout=min(420 if sftp else 45, DEADLINE - time.monotonic()))
     except subprocess.TimeoutExpired:
         process.kill()
         child_stdout, child_stderr = process.communicate(timeout=3)

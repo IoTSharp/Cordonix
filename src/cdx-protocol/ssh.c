@@ -517,7 +517,7 @@ void cdx_sftp_call(const cdx_json *json, int arguments, cdx_cancel_handle cancel
 void cdx_emit_sftp_tool_schema(cdx_json_output *output) {
     cdx_json_raw(output,
         "{\"name\":\"sftp\",\"title\":\"SFTP 文件通信\""
-        ",\"description\":\"SFTP inline bytes, streamed files and recursive trees. Windows native supports jump and 256 MiB. OpenSSH supports 64 MiB per file or tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
+        ",\"description\":\"SFTP inline bytes, streamed files and recursive trees. Windows native and OpenSSH stream up to 1 GiB per file or tree. Writes require allow_write and new destinations. Check matches and remote_outcome before retrying.\""
         ",\"inputSchema\":{\"type\":\"object\",\"required\":[\"path\"],\"properties\":{\"proxy\":{\"type\":\"string\",\"default\":\"auto\""
         ",\"description\":\"Native auto tries local proxies after TCP failure. OpenSSH auto trusts client config. direct disables proxying.\"}"
         ",\"reuse_ms\":{\"type\":\"integer\",\"minimum\":1000,\"maximum\":300000,\"description\":\"Opt in per call to reuse a verified Windows native direct or jump connection in this MCP session. Idle timeout in ms.\"}"

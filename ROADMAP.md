@@ -15,7 +15,7 @@ named server profiles, private first-hop budgets, error classification and
 concurrent Windows loopback forwarding through native SSH or the system
 OpenSSH client. Windows MCP can retain one verified native connection
 across opted-in SSH and SFTP calls. [OpenSSH SFTP](docs/native-sftp.md)
-supports inline operations and streams files and trees up to 64 MiB.
+supports inline operations and streams files and trees up to 1 GiB.
 The first release of OpenSSH
 script execution was 0.10.0. Inspect each live schema before adoption.
 Windows interactive SSH now separates menu access, asset login, elevation

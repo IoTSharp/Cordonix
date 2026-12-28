@@ -1,5 +1,18 @@
 # Handoff
 
+## SFTP large streamed transfers
+
+The current source raises the SFTP path-transfer limit to 1 GiB per file or
+tree on both Windows native and OpenSSH backends. This directly covers the
+805,217,792-byte field image that previously stopped in local validation with
+`OpenSSH path transfers are limited to 64 MiB`, before any remote connection
+or write. Transfers still use bounded blocks, exclusive creation, readback
+verification, cancellation and no-replay handling. The rebuilt dedicated
+OpenSSH loopback acceptance passed 43/43 path checks, including the
+67,108,867-byte individual transfer, 1 GiB+1 refusal boundary, recursive-tree
+checks and cancellation cleanup. The full `eng\test.cmd` rerun was later
+blocked by unrelated parallel `git_snapshot` link changes.
+
 ## Verbose build and SSH output
 
 The source tree raises the single-program and native SSH combined capture
@@ -60,10 +73,10 @@ A fresh local `build/bin/cdx.exe --mcp` advertised 41 tools with
 `reuse_ms` on both tools. The connected 0.10.0 lacks that option.
 
 Run the SFTP driver with `--openssh` for the system client and without it
-for native transfers. OpenSSH streams up to 64 MiB per file or tree with
+for native transfers. OpenSSH streams up to 1 GiB per file or tree with
 one 32 KiB block per request. The driver verifies 12,582,915 bytes, including
 a recursive transfer, refusal to overwrite, a changed last byte in the
-second pass, cancellation after a block, cleanup and rejection at 64 MiB + 1.
+second pass, cancellation after a block, cleanup and rejection at 1 GiB + 1.
 Peak per-process memory in the Windows job around the three successful
 file operations was 3,891,200 bytes before and after on the regular build
 and 76,668,928 to 79,482,880 bytes on ASan. These are local observations.

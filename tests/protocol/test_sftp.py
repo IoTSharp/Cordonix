@@ -155,6 +155,7 @@ def connection(sock, cwd):
 
 
 def main():
+    fixture.DEADLINE = time.monotonic() + (420 if '--pilot' not in sys.argv[4:] else 90)
     fixture.connection = connection
     results = []
     aliases = ['cordonix-ssh-fixture-' + fixture.uuid.uuid4().hex]
@@ -173,7 +174,7 @@ def main():
             Path(cwd, 'fixture.bin').write_bytes(content)
             Path(cwd, 'slow.bin').write_bytes(content)
             with Path(cwd, 'oversize.bin').open('xb') as oversized:
-                oversized.truncate(64 * 1024 * 1024 + 1)
+                oversized.truncate(1024 * 1024 * 1024 + 1)
             fixture.store(aliases[0], 'fixture', fixture.PASSWORD)
             fixture.worker(fixture.listen, listener, cwd)
             client = fixture.Client(Path(sys.argv[1]))

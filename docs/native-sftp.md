@@ -11,7 +11,7 @@ The system client on Windows and Linux uses `ssh -s` with the SFTP v3
 subsystem. Strict known_hosts, aliases, optional identity files, cancellation
 and the same no-replay rules apply. It supports `stat`, inline `read` and
 exclusive `write`, plus `upload`, `download` and `compare` on individual
-regular files up to 64 MiB. Supply a trusted alias or a named profile.
+regular files up to 1 GiB. Supply a trusted alias or a named profile.
 For a directory root set `recursive=true`. Both upload and download require
 a new destination and `allow_write=true`. The same profile supports a
 read-only comparison of existing trees.
@@ -39,7 +39,7 @@ For example, this Windows call downloads a new tree through a trusted alias.
 }
 ```
 
-One OpenSSH SFTP session handles the whole request. Limits are 64 MiB per
+One OpenSSH SFTP session handles the whole request. Limits are 1 GiB per
 file or tree, 4096 entries including the root, 1000 immediate
 children per directory, 32 levels and 255 UTF-8 bytes per child name. The
 full remote path must fit in 4096 bytes. Directory listings and LSTAT data
@@ -166,7 +166,7 @@ a remote file or tree, or guarantee of server-side durable storage.
 
 ## Limits and connection settings
 
-- Windows native SFTP allows 256 MiB per side. OpenSSH allows 64 MiB.
+- Windows native and OpenSSH SFTP allow 1 GiB per side.
   Both support 4,096 entries including
   the root. Directory traversal is limited to 32 levels. Use ordinary files,
   directories and Windows-compatible names. Links, reparse points and special
@@ -201,9 +201,9 @@ After `eng\test.cmd`, run these commands from the repository root with the
 existing Paramiko test dependency. The C11 driver exercises the built MCP
 server against a temporary loopback SFTP endpoint. The native run includes
 a 262,147-byte binary file and two requests on one authenticated transport.
-The full OpenSSH run uses 12,582,915 bytes for individual and recursive
-transfers, checks late corruption and cancellation, and rejects a file one
-byte above 64 MiB. It measures peak per-process memory in the client's
+The full OpenSSH run uses 67,108,867-byte individual transfers, checks a
+separate recursive tree, late corruption and cancellation, and rejects a file
+one byte above 1 GiB. It measures peak per-process memory in the client's
 Windows job around the successful upload, download and comparison. The
 fixture generator runs outside that job. The growth threshold is 8 MiB.
 The driver reports the later peak including interruption and error

@@ -9,7 +9,7 @@
 
 #define ENTRY_LIMIT 4096u
 #define DEPTH_LIMIT 32u
-#define BYTE_LIMIT (256u * 1024u * 1024u)
+#define BYTE_LIMIT CDX_SFTP_MAX_BYTES
 #define CHUNK 65536u
 #define LOCAL_CAP 32768u
 #define REMOTE_CAP 4097u
@@ -326,7 +326,7 @@ static int scan(transfer *t, tree *list) {
             if (!(remote ? remote_children(t, entry) : local_children(t, entry))) return 0;
         } else {
             if (entry->size > BYTE_LIMIT - list->bytes)
-                return fail(t, "limit_exceeded", "SFTP tree exceeds 256 MiB");
+                return fail(t, "limit_exceeded", "SFTP tree exceeds 1 GiB");
             list->bytes += entry->size;
         }
     }

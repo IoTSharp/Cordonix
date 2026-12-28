@@ -1,4 +1,4 @@
-# Cordonix 0.11.1
+# Cordonix 0.11.2
 
 Single-program execution and native SSH now accept up to 8 MiB of combined
 captured output. Large builds should use summary mode with a new capture path.
@@ -19,7 +19,7 @@ The Windows CLI accepts one operation on stdin with `cdx.exe --request -`.
 [Named profiles and backend selection](native-ssh.md) are available on
 Windows and Linux. Windows MCP adds optional native connection reuse and
 loopback forwarding. [OpenSSH SFTP](native-sftp.md) supports streaming
-and recursive transfers up to 64 MiB. Linux uses system OpenSSH.
+and recursive transfers up to 1 GiB. Linux uses system OpenSSH.
 
 After [updating](install-update.md), check the version and the actual
 `ssh` and `sftp` schemas on a fresh MCP connection.
