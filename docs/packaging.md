@@ -1,6 +1,6 @@
 # Windows / Linux 便携包与双平台发布
 
-0.11.3 在两个平台的包中都包含 Git 快照回读、GateShell 配置示例、8 MiB 单程序/原生 SSH 日志捕获上限和 1 GiB SFTP 路径传输能力。Windows 正式包启用
+0.11.5 在两个平台的包中都包含 Git 快照回读、经验提取文档、GateShell 配置示例、8 MiB 单程序/原生 SSH 日志捕获上限和 1 GiB SFTP 路径传输能力。Windows 正式包启用
 [混合加密后端](native-ssh.md#build-the-windows-release-with-ed25519)，
 包含 OpenSSL 许可文件及 78 个载荷文件，Linux 包包含 77 个载荷文件。
 Windows 归档验收会比对二进制的 `native_ssh_crypto` 与构建来源记录。

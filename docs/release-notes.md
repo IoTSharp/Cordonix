@@ -1,4 +1,4 @@
-# Cordonix 0.11.3
+# Cordonix 0.11.5
 
 The release adds the read-only `git_snapshot` tool for parallel-work protection
 and delivery readback. It returns Git status, current HEAD, optional local and

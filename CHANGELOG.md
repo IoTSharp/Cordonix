@@ -1,6 +1,9 @@
 # Cordonix Changelog
 
-## 0.11.3 - 2026-12-28
+## 0.11.5 - 2026-12-28
+
+- Corrected Windows and Linux package payload lists and acceptance checks for
+  the cross-session experience extraction document.
 
 - Added the read-only `git_snapshot` MCP tool. It combines Git status, current
   HEAD, optional local/remote ref SHA comparison, expected-SHA comparison and
