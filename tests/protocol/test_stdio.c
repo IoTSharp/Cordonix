@@ -3303,7 +3303,7 @@ static void combined_read_cases(wire_client *client, int pilot) {
     remove_line_fixture(fixture); free(fixture);
 }
 
-enum { FULL_PROFILE_TOOLS = 41 };
+enum { FULL_PROFILE_TOOLS = 42 };
 
 static int advertised_tools_match(const cdx_json *info, const cdx_json *list, int tools, int pilot) {
     int names = cdx_json_get(info, 0, "advertised_tools"), item;
@@ -3473,7 +3473,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
             if (string_is(&response, tool, "name", "find_program")) discovery_title = title >= 0;
             if (string_is(&response, tool, "name", "current_time")) current_time_title = string_is(&response, tool, "title", "读取当前时间");
         }
-        record(pilot ? "MCP first tool exposes a title" : "MCP forty-one tools expose human-readable titles",
+        record(pilot ? "MCP first tool exposes a title" : "MCP forty-two tools expose human-readable titles",
             titles_valid && (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0 && execution_title && stat_title && discovery_title && current_time_title));
         record("MCP tool descriptions cover nested fields and declared required names", schemas_valid &&
             (pilot ? count == 1 : count == FULL_PROFILE_TOOLS && tool < 0));

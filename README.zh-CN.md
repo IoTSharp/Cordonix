@@ -1,8 +1,10 @@
 # Cordonix
 
+当前开发版新增只读 `git_snapshot`，可一次回读 Git 状态、HEAD、可选本地/远端 ref SHA、期望 SHA 和关联 worktree。它不会提交、推送、清理、重置或检出文件。经验提取和技能清单见[跨会话经验提取](docs/experience-extraction-2026-12.zh-CN.md)与[MCP 工具指南](docs/mcp-tool-guide.md#git_snapshot)。
+
 单程序捕获和原生 SSH 执行的组合输出上限已提高到 8 MiB，适合编译和软件运行日志。大型本地构建使用摘要模式和新的捕获路径。顺序批次和 SFTP 内联读取仍保持较小的回执上限。
 
-**Cordonix 0.11.1** 支持 [SSH 自动选择后端、跨项目 Profile 和本地端口转发](docs/native-ssh.md)。
+**Cordonix 0.11.3** 支持 [SSH 自动选择后端、跨项目 Profile 和本地端口转发](docs/native-ssh.md)，并加入只读 Git 快照回读。
 `ssh` 和 `sftp` 默认使用 `backend=auto`，连接前根据身份与路由选择一次。
 已有主机别名、Ed25519 身份和 SSH Agent 可用系统 OpenSSH。Windows 原生后端负责指纹、凭据和跳板。两种后端均支持 Windows 会话内的并发回环转发。
 在同一 Windows MCP 会话中，每次原生执行或 SFTP 请求都可用 [`reuse_ms`](docs/native-ssh.md#reuse-a-verified-connection) 复用已验证的直连或跳板连接，每次独立打开通道。默认不复用。使用前核对当前 MCP 连接声明的字段。

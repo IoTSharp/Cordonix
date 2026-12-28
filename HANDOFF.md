@@ -1,5 +1,24 @@
 # Handoff
 
+## Cross-session experience extraction and git_snapshot
+
+The development source now contains `git_snapshot`, a read-only Git evidence
+tool for branch/HEAD state, optional local and remote ref comparison, expected
+SHA checks and associated worktrees. It uses the caller's absolute Git
+executable with literal arguments and never commits, pushes, cleans, resets or
+checks out files.
+
+The cross-project analysis and four extracted Codex skills are documented in
+[`docs/experience-extraction-2026-12.zh-CN.md`](docs/experience-extraction-2026-12.zh-CN.md).
+The final Windows `eng\\test.cmd` run after the tool-count and NUL-record fixes
+returned exit 0. The adapter gate passed 28/28, tool profiles 89/89, MCP stdio
+377/377, and edit-batch full 45 checks. A rebuilt CLI directly returned current
+HEAD, worktrees, and `HEAD` local ref SHA through `git_snapshot`.
+
+This slice has not run the Linux gate, sanitizers, packaging, publication,
+remote CI, installed-client adoption, or a fresh connected MCP runtime. The
+current open Cordonix connection still reports its previously loaded runtime.
+
 ## SFTP large streamed transfers
 
 The current source raises the SFTP path-transfer limit to 1 GiB per file or

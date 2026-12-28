@@ -416,6 +416,7 @@ void cdx_summarize_call(const char *operation, const cdx_json *json, int argumen
         short_text(target, sizeof(target), name, strlen(name));
     }
     else if (!strcmp(operation, "git_status")) { action = "查看 Git 仓库状态"; short_path(target, sizeof(target), text_arg(json, arguments, "cwd"), 1); }
+    else if (!strcmp(operation, "git_snapshot")) { action = "读取 Git 仓库快照"; short_path(target, sizeof(target), text_arg(json, arguments, "cwd"), 1); }
     else if (!strcmp(operation, "search_text")) {
         char pattern[64];
         const char *value = arg_text(json, first_arg(json, arguments, "patterns"));

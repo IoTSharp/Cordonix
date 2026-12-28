@@ -1,4 +1,9 @@
-# Cordonix 0.11.2
+# Cordonix 0.11.3
+
+The release adds the read-only `git_snapshot` tool for parallel-work protection
+and delivery readback. It returns Git status, current HEAD, optional local and
+remote ref SHA comparison, expected-SHA comparison and associated worktrees.
+It never commits, pushes, cleans, resets or checks out files.
 
 Single-program execution and native SSH now accept up to 8 MiB of combined
 captured output. Large builds should use summary mode with a new capture path.
@@ -62,7 +67,7 @@ check Git output before starting dependent steps.
 - [File metadata](file-metadata.md) lists ZIP32 entries and reads .NET assembly names and versions from files up to 64 MiB without extracting or loading code.
 - [Git assertions and automatic output budgets](execution-assertions.md) let a batch check one exact output line and divide unassigned capture space. A failed check skips later commands. Earlier steps remain in effect.
 - [Mixed line endings](single-document-edit-batches.md) can be preserved explicitly with `preserve_mixed_eol:true`. Existing callers retain the strict default.
-- MCP `tool_info` reports the active profile and advertised tool names. Compare these with the client-visible list after reconnecting. The profiles offer 41 tools in `full`, 33 in `local-code` and 32 in `codex`.
+- MCP `tool_info` reports the active profile and advertised tool names. Compare these with the client-visible list after reconnecting. The current development profiles offer 42 tools in `full`, 34 in `local-code` and 33 in `codex`. The new read-only `git_snapshot` tool combines Git status, ref readback and associated worktrees.
 
 Use the [installation guide](install-update.md) to upgrade. Check the
 [archive attestations](release-signing.md) and open a fresh MCP connection

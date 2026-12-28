@@ -1,5 +1,17 @@
 # Cordonix Roadmap
 
+## Git delivery readback and extracted workflows
+
+The development tree now includes the read-only `git_snapshot` tool for branch,
+HEAD, optional ref comparison and associated worktree readback. It supports the
+parallel-work and commit/push verification workflows extracted from recent
+cross-project sessions. The four related Codex skills and the evidence boundary
+are documented in [the experience extraction](docs/experience-extraction-2026-12.zh-CN.md).
+
+Windows build and final-gate evidence for this slice is complete. Linux,
+packaging, publication, installed-client adoption and remote CI remain
+independent gates.
+
 ## Bounded verbose output
 
 Single-program execution and native SSH now accept up to 8 MiB of combined

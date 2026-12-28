@@ -1,5 +1,14 @@
 # Cordonix Changelog
 
+## 0.11.3 - 2026-12-28
+
+- Added the read-only `git_snapshot` MCP tool. It combines Git status, current
+  HEAD, optional local/remote ref SHA comparison, expected-SHA comparison and
+  associated worktrees without performing Git mutations.
+- Added the cross-session experience extraction and four reusable Codex skills
+  covering evidence closure, Git delivery readback, field timelines and
+  deployment health readback.
+
 ## 0.11.2 - 2026-12-28
 
 - Raised the streamed SFTP path-transfer ceiling to 1 GiB per file or tree on

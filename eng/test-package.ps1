@@ -27,7 +27,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
         $hasCryptoLicense = $null -ne $archive.GetEntry('third_party/openssl/copyright')
-        $payloadCount = 77 + [int]$hasCryptoLicense
+        $payloadCount = 78 + [int]$hasCryptoLicense
         if ($archive.Entries.Count -ne ($payloadCount + 3)) { throw 'Unexpected Windows archive size.' }
         foreach ($entry in $archive.Entries) {
             Assert-PackageBudget $deadline
@@ -44,7 +44,8 @@ try {
         'docs/shell-free-workflows.md' -cnotin $manifest.files.path -or
         'docs/combined-reads.md' -cnotin $manifest.files.path -or 'docs/execution-assertions.md' -cnotin $manifest.files.path -or
         'docs/file-metadata.md' -cnotin $manifest.files.path -or 'docs/first-call-reliability.zh-CN.md' -cnotin $manifest.files.path -or
-        'docs/codex-optimization-2026-12-20.zh-CN.md' -cnotin $manifest.files.path) { throw 'Invalid package manifest.' }
+        'docs/codex-optimization-2026-12-20.zh-CN.md' -cnotin $manifest.files.path -or
+        'docs/experience-extraction-2026-12.zh-CN.md' -cnotin $manifest.files.path) { throw 'Invalid package manifest.' }
     foreach ($file in $manifest.files) {
         Assert-PackageBudget $deadline
         $path = Join-Path $extractRoot $file.path

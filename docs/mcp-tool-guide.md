@@ -49,8 +49,9 @@ connection under its lifecycle owner; do not terminate shared MCP services.
 ## Tool profiles and execution projections
 
 The development executable accepts `cdx --mcp [--tool-profile full|local-code|codex]`.
-In 0.9.1, omission and explicit `full` advertise the same 41 tools, in the same order with
-the same schemas. `local-code` advertises 33 tools. It omits `ssh`, `sftp`, `http`,
+The current development profile advertises 42 tools in `full` and 34 tools in
+`local-code`, in the same order with identical retained schemas. `codex` advertises
+33 tools. It omits `ssh`, `sftp`, `http`,
 `network`, `serial`, `phone`, `screenshot` and `vnc_screenshot`. Every retained
 schema is identical to full. Selection is fixed for that process; start a new
 connection with another profile to change it. Unknown names exit with code 2 and
@@ -413,7 +414,7 @@ native dialog supplies it; `prompt_for_password:false` returns
 `credential_required` so the agent can ask the user. A supplied `password`
 is saved only after authentication succeeds and is never echoed by the tool.
 
-All 41 tool descriptions and every named property, including array objects
+All 42 tool descriptions and every named property, including array objects
 and SSH/SFTP endpoint definitions, are checked through the real MCP tool list.
 The test also checks that required names exist in their property definitions.
 Behavioral tests remain responsible for defaults, conflicts, encoding and
@@ -594,3 +595,32 @@ After a lost response to a mutation, inspect its effects before retrying.
 `copy_file` can publish a destination and then report incomplete temporary-name
 cleanup; `move_file` can already have removed its source. A transport timeout
 does not prove either operation failed.
+
+## git_snapshot
+
+`git_snapshot` is a read-only repository snapshot for parallel-work protection
+and delivery readback. It combines the existing `git_status` result with the
+current HEAD, optional local/remote ref comparison, an optional expected SHA,
+and associated worktrees.
+
+```json
+{
+  "program": "C:/Program Files/Git/cmd/git.exe",
+  "cwd": "D:/GitHub/Cordonix",
+  "remote": "origin",
+  "ref": "refs/heads/main",
+  "expected_sha": "<40-or-64-hex-sha>",
+  "include_worktrees": true,
+  "untracked": "all",
+  "max_entries": 200,
+  "timeout_ms": 30000,
+  "output_limit_bytes": 262144
+}
+```
+
+`remote` requires `ref`. The remote comparison uses `git ls-remote` and does
+not update local refs. Inspect `git_status`, `worktrees_status`,
+`local_ref_status`, `remote_ref_status`, `sha_equal`, `expected_match`,
+`cleanup_complete`, and truncation fields before using the snapshot as proof.
+The tool never commits, pushes, cleans, resets, checks out, or retries a Git
+write.

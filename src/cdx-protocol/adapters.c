@@ -40,6 +40,10 @@ static void free_request(adapter_request *);
 
 void cdx_adapter_call(const char *operation, const cdx_json *json, int arguments,
                       cdx_cancel_handle cancellation, cdx_json_output *output) {
+    if (!strcmp(operation, "git_snapshot")) {
+        cdx_git_snapshot_call(json, arguments, cancellation, output);
+        return;
+    }
     adapter_request request;
     adapter_records records;
     cdx_exec_result process;

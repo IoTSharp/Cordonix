@@ -1899,6 +1899,7 @@ void cdx_call_with_session(const char *operation, const cdx_json *request, int a
     if (!strcmp(operation, "project_facts")) { cdx_project_facts_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "failure_loop")) { cdx_failure_loop_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "diagnostic_view")) { cdx_diagnostic_view_call(request, arguments, cancellation, output); return; }
+    if (!strcmp(operation, "git_snapshot")) { cdx_git_snapshot_call(request, arguments, cancellation, output); return; }
     if (!strcmp(operation, "search_text") || !strcmp(operation, "git_status")) {
         cdx_adapter_call(operation, request, arguments, cancellation, output); return;
     }

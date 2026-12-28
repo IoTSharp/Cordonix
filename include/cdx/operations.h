@@ -22,6 +22,8 @@ void cdx_call_with_catalog(const char *operation, const cdx_json *request, int a
                            cdx_cancel_handle cancellation, cdx_json_output *output, const cdx_tool_catalog *catalog);
 void cdx_mcp_initialize_result(cdx_json_output *output, cdx_tool_profile profile);
 void cdx_adapter_call(const char *operation, const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
+void cdx_git_snapshot_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
+const char *cdx_git_snapshot_tool_schema(void);
 void cdx_process_query_call(const cdx_json *request, int arguments, cdx_cancel_handle cancellation, cdx_json_output *output);
 void cdx_ssh_session_call(struct cdx_ssh_session *session, const cdx_json *, int, cdx_cancel_handle, cdx_json_output *);
 void cdx_sftp_session_call(struct cdx_ssh_session *session, const cdx_json *, int, cdx_cancel_handle, cdx_json_output *);

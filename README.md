@@ -1,6 +1,13 @@
 # Cordonix
 
-**Cordonix 0.11.2 · SSH** · [Select a backend or reuse a named profile](docs/native-ssh.md).
+**Development snapshot · Git evidence** · The development tool profiles now
+include the read-only `git_snapshot` tool. It combines Git status, current HEAD,
+optional local/remote ref SHA comparison, expected-SHA comparison and associated
+worktrees. It never commits, pushes, cleans, resets or checks out files. See
+[the MCP tool guide](docs/mcp-tool-guide.md#git_snapshot) and the
+[cross-session experience extraction](docs/experience-extraction-2026-12.zh-CN.md).
+
+**Cordonix 0.11.3 · Git evidence** · [Select a backend or reuse a named profile](docs/native-ssh.md).
 `ssh` and `sftp` default to `auto`. On Windows MCP, pass `reuse_ms` on
 each native execute or SFTP call to [reuse a verified connection](docs/native-ssh.md#reuse-a-verified-connection).
 Each call opens a fresh channel. Both backends support Windows loopback

@@ -46,6 +46,7 @@ src\cdx-protocol\metadata.c
 src\cdx-core\file_ops.c
 src\cdx-core\file_ops_win32.c
 src\cdx-protocol\adapters.c
+src\cdx-protocol\git_snapshot.c
 src\cdx-protocol\process_query.c
 src\cdx-protocol\ssh.c
 src\cdx-protocol\http.c

@@ -187,6 +187,7 @@ void cdx_tool_list_profile(cdx_json_output *output, cdx_tool_profile profile) {
     emit_schema(output, profile, cdx_diagnostic_view_tool_schema(), &first);
     emit_schema(output, profile, cdx_batch_read_tool_schema(), &first);
     emit_schema(output, profile, cdx_read_metadata_tool_schema(), &first);
+    emit_schema(output, profile, cdx_git_snapshot_tool_schema(), &first);
     cdx_json_raw(output, "]}");
 }
 

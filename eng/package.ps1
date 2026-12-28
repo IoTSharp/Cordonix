@@ -179,6 +179,7 @@ try {
         'docs/implementation-plan-2026-11-05.zh-CN.md' = Join-Path $SourceRoot 'docs\implementation-plan-2026-11-05.zh-CN.md'
         'docs/context-efficiency-plan-2026-11-12.zh-CN.md' = Join-Path $SourceRoot 'docs\context-efficiency-plan-2026-11-12.zh-CN.md'
         'docs/codex-optimization-2026-12-20.zh-CN.md' = Join-Path $SourceRoot 'docs\codex-optimization-2026-12-20.zh-CN.md'
+        'docs/experience-extraction-2026-12.zh-CN.md' = Join-Path $SourceRoot 'docs\experience-extraction-2026-12.zh-CN.md'
         'docs/single-document-edit-batches.md' = Join-Path $SourceRoot 'docs\single-document-edit-batches.md'
         'docs/combined-reads.md' = Join-Path $SourceRoot 'docs\combined-reads.md'
         'docs/execution-assertions.md' = Join-Path $SourceRoot 'docs\execution-assertions.md'

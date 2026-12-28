@@ -200,6 +200,17 @@ int main(int argc, char **argv) {
     record("git empty unborn branch", success && equal(&result, 0, "status", "completed") &&
         equal(&result, cdx_json_get(&result, 0, "branch"), "head", "main") && array_count(&result, "entries") == 0u);
     cdx_json_free(&result);
+    success = request_call(&result, "git_snapshot", git, root,
+        ",\"include_worktrees\":true", 0);
+    record("git snapshot returns status, head, ref and worktree records", success &&
+        equal(&result, 0, "status", "completed") && cdx_json_get(&result, 0, "git_status") >= 0 &&
+        cdx_json_get(&result, 0, "head") >= 0 &&
+        array_count(&result, "worktrees") >= 1u);
+    cdx_json_free(&result);
+    success = request_call(&result, "git_snapshot", git, root,
+        ",\"remote\":\"origin\"", 0);
+    record("git snapshot rejects remote without ref", success && equal(&result, 0, "status", "validation_error"));
+    cdx_json_free(&result);
     if (pilot) goto done;
     success = write_file(root, "tracked old.txt", (const unsigned char *)"tracked\n", 8u) &&
               write_file(root, "change.txt", (const unsigned char *)"old\n", 4u) &&

@@ -91,7 +91,7 @@ static int string_node(const cdx_json *json, int node, const char *value) {
 
 static int asynchronous_tool(const char *name) {
     return name && (!strcmp(name, "execute_program") || !strcmp(name, "search_text") ||
-        !strcmp(name, "git_status") || !strcmp(name, "query_processes") || !strcmp(name, "ssh") ||
+        !strcmp(name, "git_status") || !strcmp(name, "git_snapshot") || !strcmp(name, "query_processes") || !strcmp(name, "ssh") ||
         !strcmp(name, "sftp") || !strcmp(name, "http") || !strcmp(name, "serial") ||
         !strcmp(name, "network") || !strcmp(name, "phone") || !strcmp(name, "screenshot") || !strcmp(name, "vnc_screenshot") ||
         !strcmp(name, "data_query") || !strcmp(name, "find_files") || !strcmp(name, "find_program") ||
