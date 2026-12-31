@@ -1,0 +1,8 @@
+{
+  "operation": "ssh",
+  "arguments": {
+    "action": "xshell_scan",
+    "xshell_root_path": "C:\\Users\\operator\\Documents\\NetSarang Computer\\8\\Xshell\\Sessions",
+    "xshell_max_entries": 10000
+  }
+}

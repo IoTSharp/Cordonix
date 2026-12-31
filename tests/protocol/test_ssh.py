@@ -25,6 +25,7 @@ STOP = threading.Event()
 PASSWORD = "fixture-密码-$()-" + uuid.uuid4().hex
 KEY = paramiko.RSAKey.generate(2048)
 CLIENT_KEY = None
+BOOTSTRAP_KEY = None
 ROTATING_ALIAS = None
 FINGERPRINT = hashlib.sha256(KEY.asbytes()).hexdigest()
 THREADS = []
@@ -189,7 +190,10 @@ def exec_request(channel, cwd, server, transport):
         server.closed_marker = Path(cwd, "expiry.closed")
     if script.startswith(b"# rotate fixture credential\n") and ROTATING_ALIAS:
         store(ROTATING_ALIAS, "fixture", "invalid-after-rotation")
-    out, err, code = shell(bytes(script), cwd, CDX_AUTH=str(server.auth_event), CDX_CHANNEL=str(channel.get_id()))
+    if bytes(script).startswith(b"# cdx bootstrap key\n"):
+        out, err, code = b"CDX_KEY_INSTALLED\n", b"", 0
+    else:
+        out, err, code = shell(bytes(script), cwd, CDX_AUTH=str(server.auth_event), CDX_CHANNEL=str(channel.get_id()))
     if script.startswith(b"# lose response\n"):
         transport.close()
         return
@@ -534,6 +538,35 @@ def start_agent(key):
     return name
 
 
+def xshell_rc4(key, data):
+    state = list(range(256))
+    j = 0
+    for index in range(256):
+        j = (j + state[index] + key[index % len(key)]) & 255
+        state[index], state[j] = state[j], state[index]
+    x = y = 0
+    output = bytearray()
+    for value in data:
+        x = (x + 1) & 255
+        y = (y + state[x]) & 255
+        state[x], state[y] = state[y], state[x]
+        output.append(value ^ state[(state[x] + state[y]) & 255])
+    return bytes(output)
+
+
+def xshell_password_cipher(password):
+    username = os.environ.get("USERNAME") or "fixture-user"
+    whoami = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "whoami.exe"
+    output = subprocess.check_output([str(whoami), "/user"], creationflags=subprocess.CREATE_NO_WINDOW,
+                                     text=True, encoding="utf-8", errors="replace")
+    sid = re.search(r"S-\d-\d+(?:-\d+)+", output)
+    if not sid:
+        raise RuntimeError("current Windows SID not found")
+    plain = password.encode("utf-8")
+    key = hashlib.sha256((username + sid.group(0)).encode("utf-8")).digest()
+    return base64.b64encode(xshell_rc4(key, plain) + hashlib.sha256(plain).digest()).decode("ascii")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
@@ -555,6 +588,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[2] / "build",
                                      prefix="cordonix-ssh-fixture-") as cwd:
         try:
+            global CLIENT_KEY
             store(aliases[0], "fixture", PASSWORD)
             store(aliases[1], "fixture", "wrong-secret")
             store(aliases[2], "root", PASSWORD)
@@ -565,6 +599,42 @@ def main():
             check("native SSH probe observes the actual server key before authentication",
                   probe["status"] == "completed" and probe["host_key_sha256"] == FINGERPRINT and not EVENTS, probe)
             target = dict(endpoint, host_key_sha256=FINGERPRINT)
+            xshell_root = Path(cwd) / "Xshell Sessions"
+            xshell_root.mkdir()
+            xshell_file = xshell_root / "fixture.xsh"
+            xshell_file.write_text("[CONNECTION]\nHost=127.0.0.1\nPort=2222\nProtocol=SSH\n[AUTHENTICATION]\nUserName=fixture\nMethod=Password\nPassword=opaque-encrypted-value\nSavePassword=1\n", encoding="utf-8")
+            result = client.call({"action": "xshell_scan", "xshell_root_path": str(xshell_root), "xshell_max_entries": 10000})
+            check("xshell_scan returns bounded session metadata without password material",
+                  result["status"] == "completed" and result["count"] == 1 and
+                  result["sessions"][0]["host"] == "127.0.0.1" and result["sessions"][0]["port"] == 2222 and
+                  result["sessions"][0]["user"] == "fixture" and result["sessions"][0]["auth_method"] == "Password" and
+                  result["sessions"][0]["password_status"] == "stored_in_xshell" and
+                  "opaque-encrypted-value" not in json.dumps(result), result)
+            native_xshell = xshell_root / "native-login.xsh"
+            native_cipher = xshell_password_cipher(PASSWORD)
+            native_xshell.write_text("[SessionInfo]\nVersion=7.0\n[CONNECTION]\nHost=127.0.0.1\nPort=" + str(port) + "\nProtocol=SSH\n[CONNECTION:AUTHENTICATION]\nUserName=fixture\nMethod=Password\nPassword=" + native_cipher + "\nSavePassword=1\n", encoding="utf-8")
+            result = client.call({"action": "xshell_connect", "xshell_session_path": str(native_xshell), "xshell_host_key_sha256": FINGERPRINT})
+            check("xshell_connect uses the saved Xshell password in native Cordonix SSH",
+                  result["status"] == "completed" and result["target_authenticated"] and result["target_ssh_verified"] and
+                  result["remote_outcome"] == "known" and PASSWORD not in json.dumps(result) and any(e[0] == "auth" for e in EVENTS), result)
+            result = client.call({"action": "xshell_connect", "xshell_session_path": str(Path(cwd) / "missing.xsh"), "xshell_host_key_sha256": FINGERPRINT})
+            check("xshell_connect refuses a missing session before native login",
+                  result["status"] == "not_found" and result["remote_outcome"] == "not_run", result)
+            bootstrap_private = Path(cwd) / "bootstrap-key.pem"
+            bootstrap_public = Path(cwd) / "bootstrap-key.pub"
+            CLIENT_KEY = paramiko.RSAKey.generate(2048)
+            CLIENT_KEY.write_private_key_file(str(bootstrap_private))
+            bootstrap_public.write_text(f"{CLIENT_KEY.get_name()} {CLIENT_KEY.get_base64()}\n", encoding="ascii")
+            bootstrap_target = dict(target, private_key_path=str(bootstrap_private))
+            result = client.call({"action": "bootstrap_key", "target": bootstrap_target,
+                                  "public_key_path": str(bootstrap_public)})
+            check("bootstrap_key installs a public key and verifies an independent key login",
+                  result["status"] == "completed" and result["key_installed"] and result["key_auth_verified"] and
+                  result["target_authenticated"] and result["remote_outcome"] == "known", result)
+            result = client.call({"action": "diagnose", "target": target})
+            check("diagnose reports one bounded authenticated connection check",
+                  result["status"] == "completed" and result["target_authenticated"] and
+                  result["remote_outcome"] == "known" and result["stdout"] == "CDX_KEY_AUTH_OK\n", result)
             script = "printf '%s\\n' 'two words' '中文' '$(literal)' 'a\"b'; printf 'err\\n' >&2; exit 7\n"
             direct = {"action": "execute", "target": target, "script": script}
             result = client.call(direct)

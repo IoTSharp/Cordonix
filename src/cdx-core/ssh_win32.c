@@ -15,7 +15,7 @@
 
 #define SSH_LOGIN_BYTES 32768u
 
-static int validate(const cdx_ssh_request *request);
+static int validate(const cdx_ssh_request *request, int allow_dual_auth);
 static int safe_user(const char *value);
 static LIBSSH2_ALLOC_FUNC(session_allocate);
 static LIBSSH2_FREE_FUNC(session_release);
@@ -39,7 +39,8 @@ static int use_known_hosts(const cdx_ssh_request *q, const cdx_ssh_endpoint *end
         (*endpoint->private_key_path && q->backend && !strcmp(q->backend, "native")));
 }
 
-void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
+static void native_execute_once(const cdx_ssh_request *request, cdx_ssh_result *result,
+                                const char *script_override, int force_password, int force_key) {
     ssh_context local, *context = &local;
     WSADATA winsock;
     uint64_t started = GetTickCount64();
@@ -49,13 +50,15 @@ void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *resu
     result->status = "validation_error"; result->stage = "validation";
     result->message = "Invalid SSH request"; result->cleanup_complete = 1;
     result->proxy.socket = UINTPTR_MAX;
-    if (!validate(request)) return;
+    if (!validate(request, force_key)) return;
     /* The libssh2 allocator stores the context address for the session lifetime. */
     if (request->forward || request->reuse_ms) {
         context = calloc(1, sizeof(*context));
         if (!context) { result->status = "execution_error"; return; }
     } else memset(context, 0, sizeof(*context));
-    context->request = request; context->result = result;
+    context->request = request; context->result = result; context->script_override = script_override;
+    context->force_password = force_password;
+    context->force_key = force_key;
     context->socket = INVALID_SOCKET; context->deadline = started + request->timeout_ms;
     result->status = "connection_error"; result->message = "SSH connection did not complete";
     if (stopped(context, 0)) goto done;
@@ -131,6 +134,109 @@ done:
     result->elapsed_ms = GetTickCount64() - started;
 }
 
+static char *build_bootstrap_script(const char *path) {
+    wchar_t *wide = NULL;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    LARGE_INTEGER size = {0};
+    unsigned char *bytes = NULL;
+    DWORD got = 0;
+    size_t length, offset = 0;
+    char *script = NULL;
+    size_t capacity;
+    if (!path || !*path || !cdx_openssh_file(path)) return NULL;
+    wide = cdx_ssh_path(path);
+    if (!wide) goto done;
+    file = CreateFileW(wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart <= 0 || size.QuadPart > 16384) goto done;
+    length = (size_t)size.QuadPart;
+    bytes = (unsigned char *)calloc(length + 1u, 1);
+    if (!bytes || !ReadFile(file, bytes, (DWORD)length, &got, NULL) || got != length) goto done;
+    if (length >= 3u && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf) offset = 3u;
+    while (length > offset && (bytes[length - 1u] == '\r' || bytes[length - 1u] == '\n')) --length;
+    if (length <= offset || length - offset >= 8192u || memchr(bytes + offset, 0, length - offset) ||
+        memchr(bytes + offset, '\r', length - offset) || memchr(bytes + offset, '\n', length - offset) ||
+        (strncmp((const char *)bytes + offset, "ssh-", 4u) && strncmp((const char *)bytes + offset, "ecdsa-", 6u) &&
+         strncmp((const char *)bytes + offset, "sk-", 3u))) goto done;
+    for (size_t i = offset; i < length; ++i)
+        if (bytes[i] < 0x20u || bytes[i] > 0x7eu || strchr("'\\$`;&|<>*?()!", bytes[i])) goto done;
+    capacity = length - offset + 512u;
+    script = (char *)calloc(capacity, 1);
+    if (script && snprintf(script, capacity,
+        "# cdx bootstrap key\n"
+        "set -eu\n"
+        "umask 077\n"
+        "mkdir -p \"$HOME/.ssh\"\n"
+        "touch \"$HOME/.ssh/authorized_keys\"\n"
+        "key='%.*s'\n"
+        "grep -qxF -- \"$key\" \"$HOME/.ssh/authorized_keys\" || printf '%%s\\\\n' \"$key\" >> \"$HOME/.ssh/authorized_keys\"\n"
+        "chmod 700 \"$HOME/.ssh\"\n"
+        "chmod 600 \"$HOME/.ssh/authorized_keys\"\n"
+        "printf 'CDX_KEY_INSTALLED\\n'\n", (int)(length - offset), (const char *)bytes + offset) < 0) {
+        SecureZeroMemory(script, capacity); free(script); script = NULL;
+    }
+done:
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+    free(wide);
+    if (bytes) { SecureZeroMemory(bytes, size.QuadPart > 0 && size.QuadPart <= 16384 ? (size_t)size.QuadPart + 1u : 1u); free(bytes); }
+    return script;
+}
+
+void cdx_ssh_native_execute(const cdx_ssh_request *request, cdx_ssh_result *result) {
+    static const char key_check_script[] = "printf 'CDX_KEY_AUTH_OK\\n'\n";
+    cdx_ssh_request check;
+    cdx_ssh_result first = {0}, second = {0};
+    char *bootstrap = NULL;
+    if (!request || (strcmp(request->action, "bootstrap_key") && strcmp(request->action, "diagnose"))) {
+        native_execute_once(request, result, NULL, 0, 0);
+        return;
+    }
+    if (!strcmp(request->action, "diagnose")) {
+        check = *request;
+        check.action = "execute";
+        check.script = key_check_script;
+        check.require_root = 0;
+        native_execute_once(&check, result, NULL, 0, 0);
+        if (result->status && !strcmp(result->status, "completed"))
+            result->message = "SSH diagnostic completed through TCP, handshake, host-key verification, authentication and a read-only command";
+        return;
+    }
+    bootstrap = build_bootstrap_script(request->public_key_path);
+    if (!bootstrap) {
+        memset(result, 0, sizeof(*result));
+        result->status = "validation_error";
+        result->stage = "validation";
+        result->error_kind = "public_key_invalid";
+        result->message = "public_key_path must contain one safe OpenSSH public-key line";
+        result->cleanup_complete = 1;
+        result->proxy.socket = UINTPTR_MAX;
+        return;
+    }
+    native_execute_once(request, &first, bootstrap, 1, 0);
+    SecureZeroMemory(bootstrap, strlen(bootstrap));
+    free(bootstrap);
+    if (strcmp(first.status, "completed") || !first.exit_code_known || first.exit_code != 0) {
+        first.key_installed = 0;
+        first.key_auth_verified = 0;
+        *result = first;
+        memset(&first, 0, sizeof(first));
+        return;
+    }
+    check = *request;
+    check.action = "execute";
+    check.script = key_check_script;
+    check.require_root = 0;
+    native_execute_once(&check, &second, NULL, 0, 1);
+    second.key_installed = 1;
+    second.key_auth_verified = second.target_authenticated && second.exit_code_known && second.exit_code == 0 &&
+                               !strcmp(second.status, "completed");
+    second.message = second.key_auth_verified ?
+        "Public key installed and independent key authentication verified" :
+        "Public key was installed, but independent key authentication was not verified";
+    cdx_ssh_result_free(&first);
+    *result = second;
+    memset(&second, 0, sizeof(second));
+}
+
 void cdx_ssh_result_free(cdx_ssh_result *result) {
     if (!result) return;
     if (result->stdout_data) { SecureZeroMemory(result->stdout_data, result->stdout_size); free(result->stdout_data); }
@@ -152,7 +258,7 @@ int cdx_ssh_literal_ip(const char *host) {
     return InetPtonA(AF_INET, host, &address) == 1 || InetPtonA(AF_INET6, host, &address) == 1;
 }
 
-static int valid_endpoint(const cdx_ssh_endpoint *endpoint) {
+static int valid_endpoint(const cdx_ssh_endpoint *endpoint, int allow_dual_auth) {
     size_t i, length;
     if (!endpoint->host || !endpoint->user || !endpoint->credential || !endpoint->private_key_path || !endpoint->host_key_sha256) return 0;
     length = strlen(endpoint->host_key_sha256);
@@ -162,7 +268,7 @@ static int valid_endpoint(const cdx_ssh_endpoint *endpoint) {
          strspn(endpoint->agent_key_sha256, "0123456789abcdefABCDEF") != 64u)) return 0;
     if (!cdx_ssh_literal_ip(endpoint->host) || !endpoint->port || endpoint->port > 65535u ||
         (*endpoint->user && !safe_user(endpoint->user)) || strlen(endpoint->credential) > 256u ||
-        (*endpoint->credential && *endpoint->private_key_path)) return 0;
+        (!allow_dual_auth && *endpoint->credential && *endpoint->private_key_path)) return 0;
     if (length && length != 64u) return 0;
     for (i = 0; i < length; ++i) if (!strchr("0123456789abcdefABCDEF", endpoint->host_key_sha256[i])) return 0;
     if (*endpoint->private_key_path) {
@@ -187,17 +293,20 @@ static int valid_gate(const cdx_ssh_request *q) {
     return !strcmp(asset, q->target.credential) && !strcmp(root, q->interaction.su_credential);
 }
 
-static int validate(const cdx_ssh_request *request) {
+static int validate(const cdx_ssh_request *request, int allow_dual_auth) {
     const cdx_ssh_interaction *interaction;
     size_t i, line = 0;
     if (!request || !request->action || !request->route || !request->script ||
         (strcmp(request->action, "execute") && strcmp(request->action, "probe") && strcmp(request->action, "sftp") &&
-         strcmp(request->action, "tunnel_create")) ||
+         strcmp(request->action, "tunnel_create") && strcmp(request->action, "bootstrap_key")) ||
         (strcmp(request->route, "direct") && strcmp(request->route, "jump") && !menu(request)) ||
         !request->timeout_ms || request->timeout_ms > 300000u || !request->output_limit_bytes ||
         request->output_limit_bytes > CDX_SSH_MAX_OUTPUT || strlen(request->script) > CDX_SSH_MAX_SCRIPT ||
-        !valid_endpoint(&request->target)) return 0;
-    if (strcmp(request->route, "direct") && !valid_endpoint(&request->bastion)) return 0;
+        !valid_endpoint(&request->target, allow_dual_auth || !strcmp(request->action, "bootstrap_key"))) return 0;
+    if (strcmp(request->route, "direct") && !valid_endpoint(&request->bastion, 0)) return 0;
+    if (!strcmp(request->action, "bootstrap_key") && (strcmp(request->route, "direct") || request->reuse_ms || request->forward ||
+        request->sftp || request->require_root || !*request->target.credential || !*request->target.private_key_path ||
+        !request->public_key_path || !*request->public_key_path)) return 0;
     if (request->known_hosts_path && (*request->target.host_key_sha256 ||
         (strcmp(request->route, "direct") && *request->bastion.host_key_sha256))) return 0;
     if (request->reuse_ms && (request->known_hosts_path || request->target.agent || request->bastion.agent ||
@@ -491,7 +600,22 @@ static char *utf8(const wchar_t *text, int count) {
 }
 
 static int load_secret(ssh_context *context, const cdx_ssh_endpoint *endpoint, ssh_secret *secret) {
-    if (*endpoint->credential) {
+    if (endpoint->password && *endpoint->password) {
+        size_t length = strlen(endpoint->password);
+        if (length > 8192u) {
+            context->result->status = "credential_error";
+            context->result->message = "The internal session password exceeds the bounded credential limit";
+            return 0;
+        }
+        secret->password = (char *)calloc(length + 1u, 1);
+        if (!secret->password) {
+            context->result->status = "execution_error";
+            context->result->message = "Cannot allocate bounded session credential memory";
+            return 0;
+        }
+        memcpy(secret->password, endpoint->password, length);
+    }
+    if (!secret->password && *endpoint->credential) {
         wchar_t *alias = cdx_ssh_path(endpoint->credential);
         PCREDENTIALW credential = NULL;
         char *user = NULL;
@@ -547,11 +671,17 @@ static int authenticate(ssh_context *context, LIBSSH2_SESSION *session, const cd
         if (!cdx_agent_auth(context, session, endpoint)) return 0;
         goto authenticated;
     }
-    if (!secret->password && !secret->key && !load_secret(context, endpoint, secret)) return 0;
-    if (!secret->key && !secret->password) { context->result->status = "credential_error"; context->result->message = "Supply a credential alias or private key path"; return 0; }
+    if ((!secret->password && !secret->key) || context->force_password || context->force_key) {
+        if (!load_secret(context, endpoint, secret)) return 0;
+    }
+    if ((!context->force_password && !secret->key && !secret->password) ||
+        (context->force_password && !secret->password)) {
+        context->result->status = "credential_error"; context->result->message = "Supply a credential alias or private key path"; return 0;
+    }
     do {
         if (stopped(context, 0)) return 0;
-        rc = secret->key ? libssh2_userauth_publickey_frommemory(session, secret->user, strlen(secret->user), NULL, 0,
+        rc = !context->force_password && secret->key ?
+            libssh2_userauth_publickey_frommemory(session, secret->user, strlen(secret->user), NULL, 0,
                 secret->key, secret->key_size, NULL) :
             libssh2_userauth_password_ex(session, secret->user, (unsigned int)strlen(secret->user), secret->password,
                 (unsigned int)strlen(secret->password), NULL);
@@ -619,6 +749,7 @@ static int run_command(ssh_context *context) {
     int rc;
     char chunk[4096];
     const char *guard = "test \"$(id -u)\" -eq 0 || exit 77\n";
+    const char *script = context->script_override ? context->script_override : context->request->script;
     cdx_ssh_result *result = context->result;
     result->stage = "execute";
     if (!open_channel(context, context->target)) return 0;
@@ -629,7 +760,7 @@ static int run_command(ssh_context *context) {
     } while (rc == LIBSSH2_ERROR_EAGAIN && !stopped(context, 1));
     if (rc) return 0;
     if (context->request->require_root && !write_channel(context, guard, strlen(guard))) return 0;
-    if (!write_channel(context, context->request->script, strlen(context->request->script))) return 0;
+    if (!write_channel(context, script, strlen(script))) return 0;
     do {
         if (stopped(context, 0)) return 0;
         rc = libssh2_channel_send_eof(context->channel);

@@ -14,9 +14,11 @@ const char *cdx_ssh_select_backend(const cdx_ssh_request *r, const char **reason
         return r->backend;
     }
     if (r->action && !strcmp(r->action, "probe")) *reason = "host_key_probe";
+    else if (r->action && (!strcmp(r->action, "diagnose") || !strcmp(r->action, "bootstrap_key"))) *reason = "native_action";
     else if (r->route && strcmp(r->route, "direct")) *reason = "native_route";
     else if (t->agent) *reason = "native_agent";
     else if (supplied(t->credential)) *reason = "credential_alias";
+    else if (supplied(t->password)) *reason = "xshell_session";
     else if (supplied(t->host_key_sha256)) *reason = "pinned_host";
     else if (r->known_hosts_path) { *reason = "known_hosts"; return "openssh"; }
     else if (supplied(t->host) && !cdx_ssh_literal_ip(t->host)) { *reason = "host_alias"; return "openssh"; }
@@ -54,7 +56,8 @@ static const char *openssh_error(const cdx_ssh_request *request) {
     if (!valid_name(target->host, 253u, 1) || target->port > 65535u ||
         (target->user && *target->user && !valid_name(target->user, 255u, 0)))
         return "Supply a host name, alias or IP and a separate optional SSH user and port";
-    if ((target->host_key_sha256 && *target->host_key_sha256) || (target->credential && *target->credential))
+    if ((target->host_key_sha256 && *target->host_key_sha256) || (target->credential && *target->credential) ||
+        (target->password && *target->password))
         return "OpenSSH requires strict known_hosts trust and uses OpenSSH identities, not native pins or credential aliases";
     if ((!f && !request->sftp && (!supplied(request->script) || strlen(request->script) > CDX_SSH_MAX_SCRIPT ||
         strchr(request->script, '\r'))) || !request->timeout_ms || request->timeout_ms > 300000u ||

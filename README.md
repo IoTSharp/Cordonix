@@ -18,7 +18,8 @@ check `stage`, `error_kind` and `remote_outcome` before diagnosing a login failu
 Windows native SSH supports [known_hosts and agent identities](docs/native-ssh.md#native-windows-identity-and-host-trust)
 and [numbered USM GateShell profiles](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault).
 Use `cdx.exe --request -` for one JSON request on stdin.
-The hybrid Windows build retains WinCNG and adds project-local static OpenSSL
+Use `action=diagnose` for one bounded read-only connection check. Use `action=bootstrap_key` to install a public key with a protected credential alias and verify a second private-key login. The operation reports host trust, authentication and remote completion separately and never accepts a plaintext password.
+On Windows, `action=xshell_scan` reads up to 10,000 bounded Xshell session metadata rows and `action=xshell_connect` uses a selected session inside Cordonix native SSH. Cordonix reads the saved identity and compatible password or private-key path without starting Xshell. Password material stays in process memory. Supply an independently verified host-key pin or known_hosts file. Existing SSH, SFTP, profile, known_hosts, agent, jump and interactive routes remain available.\nThe hybrid Windows build retains WinCNG and adds project-local static OpenSSL
 for Ed25519 host keys and unencrypted Ed25519 key files. Use
 `CDX_SSH_CRYPTO=wincng` for a CNG-only build. Check `native_ssh_crypto` in Windows `tool_info`.
 

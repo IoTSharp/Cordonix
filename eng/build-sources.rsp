@@ -18,6 +18,7 @@ src\cdx-core\ssh_client.c
 src\cdx-core\sftp_client.c
 src\cdx-core\sftp_tree.c
 src\cdx-core\ssh_win32.c
+src\cdx-core\xshell_win32.c
 src\cdx-core\ssh_identity_win32.c
 src\cdx-core\ssh_tunnel_win32.c
 src\cdx-core\sftp_win32.c
@@ -49,6 +50,7 @@ src\cdx-protocol\adapters.c
 src\cdx-protocol\git_snapshot.c
 src\cdx-protocol\process_query.c
 src\cdx-protocol\ssh.c
+src\cdx-protocol\xshell.c
 src\cdx-protocol\http.c
 src\cdx-protocol\serial.c
 src\cdx-protocol\network.c

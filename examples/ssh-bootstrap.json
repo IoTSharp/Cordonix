@@ -1,0 +1,17 @@
+{
+  "operation": "ssh",
+  "arguments": {
+    "action": "bootstrap_key",
+    "backend": "native",
+    "target": {
+      "host": "192.0.2.7",
+      "port": 22,
+      "user": "operator",
+      "credential": "station-operator-password",
+      "private_key_path": "C:\\Users\\operator\\.ssh\\station_ed25519",
+      "host_key_sha256": "REPLACE_WITH_VERIFIED_64_HEX_CHARACTERS"
+    },
+    "public_key_path": "C:\\Users\\operator\\.ssh\\station_ed25519.pub",
+    "timeout_ms": 30000
+  }
+}

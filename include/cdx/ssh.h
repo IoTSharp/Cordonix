@@ -20,6 +20,7 @@ typedef struct cdx_ssh_endpoint {
     const char *host_key_sha256;
     int agent;
     const char *agent_key_sha256;
+    const char *password; /* Internal session material. Never populated from public JSON. */
 } cdx_ssh_endpoint;
 
 typedef struct cdx_ssh_interaction {
@@ -82,6 +83,7 @@ typedef struct cdx_ssh_request {
     cdx_ssh_endpoint bastion;
     cdx_ssh_interaction interaction;
     const char *script;
+    const char *public_key_path;
     uint32_t timeout_ms;
     size_t output_limit_bytes;
     int require_root;
@@ -122,6 +124,7 @@ typedef struct cdx_ssh_result {
     int bastion_authenticated;
     int asset_selected, root_verified;
     int connection_reused, connection_retained;
+    int key_installed, key_auth_verified;
     int dispatch_uncertain;
     int client_exit_known;
     uint32_t client_exit_code;

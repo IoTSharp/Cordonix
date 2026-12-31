@@ -43,7 +43,11 @@ of loopback results.
 The hybrid Windows build verifies Ed25519 server keys and reads unencrypted
 Ed25519 private keys while retaining WinCNG for existing paths.
 
-## WinGet distribution
+## SSH bootstrap and bounded diagnosis
+
+The Windows SSH contract now includes `diagnose` and `bootstrap_key`. The first action performs one read-only connection check. The second uses a protected credential alias for a one-time public-key installation, then verifies a separate private-key login. `key_installed` and `key_auth_verified` stay separate so a known remote mutation cannot be confused with an authentication result. Profiles remain read-only and plaintext passwords stay outside requests, scripts and logs.
+
+## Xshell session compatibility\n\nThe Windows SSH contract now includes `xshell_scan` and `xshell_connect` on the existing `ssh` tool. The scan accepts up to 10,000 bounded `.xsh` metadata rows. The connect action reads a selected session inside Cordonix native SSH, uses the compatible saved password or private-key path, and requires an independently verified host key. Xshell is never started, and existing SSH, SFTP, profile, known_hosts, agent, jump and interactive routes remain unchanged.\n\n## WinGet distribution
 
 The [0.9.1 submission](https://github.com/microsoft/winget-pkgs/pull/513132)
 targets first-time inclusion. Track moderator approval, merge and public

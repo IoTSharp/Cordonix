@@ -1,5 +1,6 @@
 #include "cdx/operations.h"
 #include "cdx/ssh.h"
+#include "cdx/xshell.h"
 #include "cdx/document.h"
 #include <math.h>
 #include <stdlib.h>
@@ -227,6 +228,10 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     memset(&request, 0, sizeof(request)); memset(&result, 0, sizeof(result));
     memset(&transfer, 0, sizeof(transfer));
     request.action = sftp ? "sftp" : text_field(json, arguments, "action", "probe", &valid);
+    if (!sftp && (!strcmp(request.action, "xshell_scan") || !strcmp(request.action, "xshell_connect"))) {
+        cdx_xshell_call(json, arguments, cancellation, output);
+        return;
+    }
     if (!strncmp(request.action, "tunnel_", 7)) {
 #ifdef _WIN32
         static const char *const create_fields[] = {"action", "target", "bastion", "backend", "proxy", "route", "known_hosts_path",
@@ -268,6 +273,12 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     request.known_hosts_path = text_field(source, connection, "known_hosts_path", NULL, &valid);
     request.route = text_field(source, connection, "route", "direct", &valid);
     request.script = text_field(json, arguments, "script", "", &valid);
+    request.public_key_path = text_field(json, arguments, "public_key_path", "", &valid);
+    if (*request.public_key_path && (strlen(request.public_key_path) > 32760u ||
+        strpbrk(request.public_key_path, "\r\n|<>$%*?()~") || !cdx_openssh_file(request.public_key_path) ||
+        strcmp(request.action, "bootstrap_key"))) valid = 0;
+    if ((!strcmp(request.action, "diagnose") || !strcmp(request.action, "bootstrap_key")) &&
+        cdx_json_get(json, arguments, "script") >= 0) valid = 0;
     request.timeout_ms = number_field(json, arguments, "timeout_ms", 30000u, 300000u, &valid);
     request.output_limit_bytes = number_field(json, arguments, "output_limit_bytes", 65536u,
         sftp ? CDX_SSH_INLINE_MAX_OUTPUT : CDX_SSH_MAX_OUTPUT, &valid);
@@ -375,6 +386,8 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
             "Use path and local_path without data_hex, offset or read_bytes. Upload and download require allow_write=true." :
             sftp ? "Invalid SFTP fields. Only upload, download and compare accept local_path and recursive." :
             openssh ? "Use an OpenSSH host, optional user, port and identity file. Omit native pins, credentials, passwords and bastion fields." :
+            !strcmp(request.action, "bootstrap_key") ? "bootstrap_key requires a native direct target, a credential alias, a private key path and public_key_path" :
+            !strcmp(request.action, "diagnose") ? "diagnose performs one bounded native connection check and does not accept a user script" :
             "Use typed SSH fields and credential aliases; plaintext passwords are not accepted";
         result.cleanup_complete = 1;
     }
@@ -406,6 +419,10 @@ static void ssh_call(const cdx_json *json, int arguments, cdx_cancel_handle canc
     cdx_json_raw(output, ",\"handshake_calls\":"); cdx_json_uint(output, result.handshake_calls);
     cdx_json_raw(output, ",\"connection_reused\":"); cdx_json_raw(output, result.connection_reused ? "true" : "false");
     cdx_json_raw(output, ",\"connection_retained\":"); cdx_json_raw(output, result.connection_retained ? "true" : "false");
+    if (!strcmp(request.action, "bootstrap_key")) {
+        cdx_json_raw(output, ",\"key_installed\":"); cdx_json_raw(output, result.key_installed ? "true" : "false");
+        cdx_json_raw(output, ",\"key_auth_verified\":"); cdx_json_raw(output, result.key_auth_verified ? "true" : "false");
+    }
     cdx_json_raw(output, ",\"kex_method\":"); key_type(output, *result.kex_method ? result.kex_method : NULL);
     cdx_json_raw(output, ",\"host_key_method\":"); key_type(output, *result.host_key_method ? result.host_key_method : NULL);
     cdx_json_raw(output, ",\"libssh2_error\":");

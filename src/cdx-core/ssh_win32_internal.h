@@ -29,6 +29,9 @@ typedef struct ssh_context {
     size_t allocations;
     char identity[65];
     uint64_t expires;
+    const char *script_override;
+    int force_password;
+    int force_key;
     char cng_api[64];
     int32_t cng_status;
     char local_kex_sha256[65], remote_kex_sha256[65];

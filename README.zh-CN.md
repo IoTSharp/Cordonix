@@ -11,7 +11,8 @@
 [交互式堡垒机](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion) 可通过 `stage`、`error_kind` 和 `remote_outcome` 区分访问拒绝、提示符超时和命令结果未知。
 Windows 原生 SSH 支持 [known_hosts 和本地 Agent](docs/native-ssh.md#native-windows-identity-and-host-trust)。
 [USM/GateShell](docs/native-ssh.md#usm-gateshell-with-the-existing-dpapi-vault) 可用默认用户配置中的命名连接读取 DPAPI 凭据、核对菜单资产并验证提权。也可通过 `cdx.exe --request -` 从标准输入读取一次 JSON 请求。
-Windows 正式包保留 WinCNG，并静态链接 OpenSSL 来验证 Ed25519 主机密钥和读取未加密的 Ed25519 私钥。通过 `tool_info` 核对 `native_ssh_crypto=hybrid`。自行构建时可用 `CDX_SSH_CRYPTO=wincng` 选择纯 WinCNG。
+连接现场先使用 `action=diagnose` 做一次有界只读检查。首次切换免密时使用 `action=bootstrap_key`，由受保护的凭据别名安装公钥并独立验证私钥登录。结果分别报告主机信任、认证和远端命令状态，不接受明文密码。
+Windows 上还可以用 `action=xshell_scan` 扫描最多 10,000 条 Xshell 会话元数据，用 `action=xshell_connect` 由 Cordonix 原生 SSH 读取选中会话的身份、兼容的保存密码或私钥路径并完成登录。整个过程不会启动 Xshell，密码只在进程内存中使用，不返回、不写日志。连接仍需提供独立核验的主机指纹或 known_hosts。原有 SSH、SFTP、Profile、known_hosts、Agent、跳板和交互式堡垒机入口继续保留。\nWindows 正式包保留 WinCNG，并静态链接 OpenSSL 来验证 Ed25519 主机密钥和读取未加密的 Ed25519 私钥。通过 `tool_info` 核对 `native_ssh_crypto=hybrid`。自行构建时可用 `CDX_SSH_CRYPTO=wincng` 选择纯 WinCNG。
 
 **Cordonix 0.9.1 的 Windows SFTP** 支持[上传、下载和校对文件或目录](docs/native-sftp.md)。用 `local_path` 指定本地绝对路径，用 `path` 指定远端路径，传目录时加 `recursive=true`。上传和下载都需要 `allow_write=true`，只创建新目标，传完自动逐字节校验。两边已有文件时，用 `compare` 只读校对。
 

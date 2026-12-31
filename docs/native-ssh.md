@@ -285,6 +285,68 @@ host key. The hybrid build uses OpenSSL for Ed25519 host-key verification
 and unencrypted Ed25519 private-key parsing while retaining WinCNG for the
 existing paths. MFA requires operator intervention.
 
+## Diagnose a route and bootstrap a passwordless key
+
+Use `action=diagnose` before changing a target. It makes one bounded native direct connection and runs a fixed read-only command. The result separates TCP connection, SSH handshake, host-key verification, user authentication and remote command completion through `stage`, `error_kind`, `target_ssh_verified`, `target_authenticated` and `remote_outcome`. It does not run a caller script.
+
+Use `action=bootstrap_key` for a one-time password-to-key migration. Supply a Windows Generic Credential alias, an existing private-key path and an existing OpenSSH public-key file. The target may contain both `credential` and `private_key_path` for this action only. Cordonix reads the credential once, installs the exact public-key line into the remote user's `~/.ssh/authorized_keys`, applies the usual private permissions and opens a second SSH connection using the private key. It reports `key_installed` and `key_auth_verified` separately.
+
+The operation never accepts a plaintext password and never writes the local profile or credential vault. It requires native host trust. Use a verified `host_key_sha256` or an existing `known_hosts_path`.
+
+```json
+{
+  "action": "bootstrap_key",
+  "backend": "native",
+  "target": {
+    "host": "192.0.2.7",
+    "port": 22,
+    "user": "operator",
+    "credential": "station-operator-password",
+    "private_key_path": "C:\\Users\\operator\\.ssh\\station_ed25519",
+    "host_key_sha256": "REPLACE_WITH_VERIFIED_64_HEX_CHARACTERS"
+  },
+  "public_key_path": "C:\\Users\\operator\\.ssh\\station_ed25519.pub",
+  "timeout_ms": 30000
+}
+```
+
+If `key_installed=true` and `key_auth_verified=false`, the remote mutation is known and the second authentication still needs investigation. Reconcile that result before repeating the bootstrap. After a successful migration, use the same target with only `private_key_path` for normal `execute` calls. Keep the host key pin or trust file in the named profile used by later calls.
+
+## Use existing Xshell sessions
+
+Existing `ssh` actions remain available, including `probe`, `execute`, `diagnose`, `bootstrap_key`, the `tunnel_*` actions, profiles, known_hosts, agent identities, jumps and interactive bastions. Xshell compatibility adds two actions on Windows without changing those routes.
+
+Use `action=xshell_scan` to inspect bounded Xshell `.xsh` session files. The result contains the session path, name, Xshell version, protocol, host, port, user, authentication method, password storage status and private-key path. Password contents and other secret material are never returned. Set `xshell_root_path` to one absolute session directory when the standard locations do not apply. `xshell_max_entries` accepts 1 through 10,000. When the root is omitted, the scan checks the standard NetSarang Computer and NetSarang locations under the current user profile and `%APPDATA%`, covering Xshell versions 4 through 9.
+
+```json
+{
+  "operation": "ssh",
+  "arguments": {
+    "action": "xshell_scan",
+    "xshell_root_path": "C:\\Users\\operator\\Documents\\NetSarang Computer\\8\\Xshell\\Sessions",
+    "xshell_max_entries": 10000
+  }
+}
+```
+
+Use `action=xshell_connect` with one `xshell_session_path` returned by the scan. Cordonix reads the session natively, decodes a password when the current Windows identity can use the Xshell format, or uses the configured private-key path. It then performs a native SSH login and a fixed read-only marker command. Xshell is not started. Password material stays in process memory, is never returned, and is cleared after the operation.
+
+The action requires either `xshell_host_key_sha256` with an independently verified 64-hex host-key digest or `xshell_known_hosts_path`. These trust fields cannot be combined. `xshell_wait_ms` is the native SSH login deadline and accepts 1 through 300,000 milliseconds. `remote_outcome` describes the native SSH marker command. `target_authenticated` and `target_ssh_verified` remain separate observations.
+
+```json
+{
+  "operation": "ssh",
+  "arguments": {
+    "action": "xshell_connect",
+    "xshell_session_path": "C:\\Users\\operator\\Documents\\NetSarang Computer\\8\\Xshell\\Sessions\\station.xsh",
+    "xshell_host_key_sha256": "REPLACE_WITH_VERIFIED_64_HEX_CHARACTERS",
+    "xshell_wait_ms": 30000
+  }
+}
+```
+
+Sessions protected by an Xshell master password need that password to be supplied through a separate protected integration before Cordonix can use the saved password. The current native path reports `credential_error` and keeps the encrypted value out of the result. Private-key sessions can continue when their configured key file is readable. Xshell actions return `not_supported` on POSIX. They do not modify session files, Xshell credential storage or Cordonix profiles.
+
 ## Native Windows identity and host trust
 
 ### Build the Windows release with Ed25519
@@ -517,4 +579,4 @@ by an already-running Codex client.
 
 See the CLI request examples: [probe](../examples/ssh-probe.json),
 [jump](../examples/ssh-jump.json), [interactive](../examples/ssh-interactive.json).
-The documentation addresses and credential aliases are placeholders.
+The [Xshell scan example](../examples/ssh-xshell.json) is also available.\nThe documentation addresses and credential aliases are placeholders.

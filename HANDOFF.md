@@ -59,7 +59,9 @@ WinCNG for the existing algorithms and links OpenSSL statically for
 Ed25519. A single authorized read-only field check confirmed menu selection,
 host trust, a root UID and a complete command receipt on the development build.
 
-For Windows [interactive SSH](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion),
+The current build also provides `action=diagnose` and `action=bootstrap_key`. Use `diagnose` before changing a route. Use `bootstrap_key` for a one-time protected-credential migration to a public key. It opens a second connection with the private key and returns `key_installed` and `key_auth_verified` separately. Treat a partial result as evidence to reconcile before any repeat.
+
+The current build also provides Windows `action=xshell_scan` and `action=xshell_connect` through the existing `ssh` tool. The scan returns up to 10,000 bounded session metadata rows and password storage status. The connect action reads a selected session natively, uses compatible saved password or key material, and performs a Cordonix SSH login. Xshell is not started. Cordonix clears password memory after use, and the operation requires an independent host-key pin or known_hosts file. Existing SSH, SFTP, profile and trust routes remain available.\n\nFor Windows [interactive SSH](docs/native-ssh.md#select-an-asset-through-an-interactive-bastion),
 inspect `stage` and `error_kind` alongside `remote_outcome`. The Windows
 stdio suite exercises terminal replies, including SSO refusal and partial
 completion lines. Use the SSH loopback suite for the actual PTY exchange.

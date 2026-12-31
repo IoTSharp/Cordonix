@@ -1,5 +1,10 @@
 # Cordonix Changelog
 
+## Unreleased\n\n- Added Windows Xshell session compatibility through bounded `xshell_scan` metadata discovery up to 10,000 entries and native `xshell_connect` login from a selected saved session. Cordonix reads compatible saved passwords or private-key paths without starting Xshell, keeps password material in process memory, and requires an independent host-key pin or known_hosts file.\n- Preserved the existing SSH, SFTP, profile, known_hosts, agent, jump and interactive routes while adding the Xshell actions to the existing `ssh` tool.
+
+- Added Windows native SSH `diagnose` and `bootstrap_key` actions. `diagnose` performs one bounded read-only connection check. `bootstrap_key` installs a public key with a protected credential alias and verifies a second private-key login without accepting plaintext passwords.
+- Added separate `key_installed` and `key_auth_verified` results so a known remote mutation is kept distinct from a later authentication failure.
+
 ## 0.11.5 - 2026-12-28
 
 - Corrected Windows and Linux package payload lists and acceptance checks for
