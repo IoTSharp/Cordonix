@@ -27,7 +27,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
         $hasCryptoLicense = $null -ne $archive.GetEntry('third_party/openssl/copyright')
-        $payloadCount = 78 + [int]$hasCryptoLicense
+        $payloadCount = 79 + [int]$hasCryptoLicense
         if ($archive.Entries.Count -ne ($payloadCount + 3)) { throw 'Unexpected Windows archive size.' }
         foreach ($entry in $archive.Entries) {
             Assert-PackageBudget $deadline
@@ -41,6 +41,7 @@ try {
     $sbom = Get-Content -Raw -LiteralPath (Join-Path $extractRoot 'sbom.spdx.json') | ConvertFrom-Json
     if ($manifest.format_version -ne 1 -or $manifest.version -cne $Version -or $manifest.target -cne 'windows-x64' -or
         @($manifest.files).Count -ne $payloadCount -or 'examples/ssh-gateshell-profile.json' -cnotin $manifest.files.path -or
+        'examples/ssh-xshell.json' -cnotin $manifest.files.path -or
         'docs/shell-free-workflows.md' -cnotin $manifest.files.path -or
         'docs/combined-reads.md' -cnotin $manifest.files.path -or 'docs/execution-assertions.md' -cnotin $manifest.files.path -or
         'docs/file-metadata.md' -cnotin $manifest.files.path -or 'docs/first-call-reliability.zh-CN.md' -cnotin $manifest.files.path -or

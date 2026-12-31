@@ -162,6 +162,7 @@ try {
         'examples/ssh-jump.json' = Join-Path $SourceRoot 'examples\ssh-jump.json'
         'examples/ssh-interactive.json' = Join-Path $SourceRoot 'examples\ssh-interactive.json'
         'examples/ssh-gateshell-profile.json' = Join-Path $SourceRoot 'examples\ssh-gateshell-profile.json'
+        'examples/ssh-xshell.json' = Join-Path $SourceRoot 'examples\ssh-xshell.json'
         'ssh-wrapper.cmd' = Join-Path $SourceRoot 'ssh-wrapper.cmd'
         'scp-wrapper.cmd' = Join-Path $SourceRoot 'scp-wrapper.cmd'
         'README.md' = Join-Path $SourceRoot 'README.md'; 'docs/packaging.md' = Join-Path $SourceRoot 'docs\packaging.md'
