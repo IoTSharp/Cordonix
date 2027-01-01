@@ -210,7 +210,7 @@ The memory workspace belongs to one running session. MCP keeps that process aliv
 | `hash_file` | Stream SHA-256 over exact binary file bytes |
 | `copy_file` | Copy a regular file to a new destination without replacement |
 | `move_file` | Atomically rename a regular file within a supported filesystem without replacement |
-| `git_status` | Parse Git porcelain v2 NUL records, including both rename paths |
+| `git_status` | Return Git's raw status output and process result without interpreting worktree state |
 | `create_file` | Create a new text file with strict encoding and no overwrite; parent directory must exist |
 | `create_directory` | Create a directory and return its absolute path; explicitly opt into missing parents and existing directories |
 | `list_directory` | List immediate directory entries, with hidden-item and result-count controls |
@@ -262,7 +262,7 @@ Optional `execute_program.env` is an object of child-only overrides, for example
 
 `search_text` requires absolute `program` (rg), `cwd`, `patterns` (1–32) and absolute `roots` (1–8). Optional `globs` accepts up to 16 patterns; `literal` defaults true. Arguments use `--no-config --json`, a separate `-e` for every pattern and `--` before roots. Matches retain rg's `path`, `lines` and `submatches` as `{text}` or Base64 `{bytes}`. Exit 1 returns `no_match`. Default `encoding=none` preserves bytes; explicit UTF-8/UTF-16/GBK conversion is delegated to rg and may replace invalid input. Use `verify_encoding` for strict encoding verification.
 
-`git_status` requires absolute `program` (Git) and `cwd`. It runs `--no-optional-locks status --porcelain=v2 --branch -z`, parses branch metadata and ordinary/renamed/unmerged/untracked entries, and keeps both rename paths. Output paths may contain spaces, quotes and newlines. Invalid UTF-8 output returns `encoding_error` with raw Base64, without guessing a replacement encoding. `untracked` is `normal` (default), `all` or `no`.
+`git_status` requires absolute `program` (Git) and `cwd`. It runs Git's status command and returns the raw stdout, `stdout_base64`, byte count and process result. Cordonix does not interpret branch, rename, untracked or worktree state. `untracked` is passed to Git as `normal` (default), `all` or `no`. Use `output_limit_bytes` to bound the raw result.
 
 Both adapters accept `timeout_ms` (1–60000, default 30000), `output_limit_bytes` (1–262144) and `max_entries` (1–1000, default 200). Search also has `max_matches_per_file` (1–1000, default 50), disclosed in the result. Limits, cancellation and timeout do not become a complete successful result. Git and rg remain separately installed external programs.
 

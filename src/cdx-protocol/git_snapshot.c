@@ -205,13 +205,6 @@ static void snapshot_emit_status(cdx_json_output *output, const cdx_json_output 
         cdx_json_raw(output, "null");
 }
 
-static const char *snapshot_ref_from_status(const cdx_json *status_json, const char *key) {
-    int branch = cdx_json_get(status_json, 0, "branch");
-    const char *value = NULL;
-    if (branch < 0 || status_json->nodes[branch].type != CDX_JSON_OBJECT) return NULL;
-    if (!snapshot_object_value(status_json, branch, key, &value)) return NULL;
-    return value;
-}
 
 static int snapshot_append_worktree(cdx_json_output *output, const char *path,
                                     const char *head, const char *branch,
@@ -334,10 +327,11 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
     int include_worktrees, remote_requested, local_ref_requested;
     cdx_json_output status_output, worktree_entries;
     cdx_json status_json;
-    snapshot_process worktree_process, local_ref_process, remote_process;
-    const char *worktree_status = NULL, *local_ref_status = NULL, *remote_status = NULL;
+    snapshot_process worktree_process, local_ref_process, remote_process, head_process;
+    const char *worktree_status = NULL, *local_ref_status = NULL, *remote_status = NULL, *head_status = NULL;
     char local_sha[CDX_GIT_SNAPSHOT_MAX_SHA + 1u] = {0};
     char remote_sha[CDX_GIT_SNAPSHOT_MAX_SHA + 1u] = {0};
+    char head_sha[CDX_GIT_SNAPSHOT_MAX_SHA + 1u] = {0};
     char refspec[CDX_GIT_SNAPSHOT_MAX_SHA + 16u];
     int status_parsed = 0, worktree_truncated = 0;
     uint64_t deadline;
@@ -346,7 +340,8 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
     cdx_result_init(&worktree_process.result);
     cdx_result_init(&local_ref_process.result);
     cdx_result_init(&remote_process.result);
-    worktree_process.status = local_ref_process.status = remote_process.status = NULL;
+    cdx_result_init(&head_process.result);
+    worktree_process.status = local_ref_process.status = remote_process.status = head_process.status = NULL;
 
     if (!snapshot_string(json, arguments, "program", &program, 1) ||
         !snapshot_string(json, arguments, "cwd", &cwd, 1) ||
@@ -377,7 +372,7 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
     deadline = snapshot_milliseconds() + timeout_ms;
     (void)deadline;
 
-    /* Reuse the existing strict Git porcelain parser for branch and changed paths. */
+    /* Keep the working-tree status as Git's own raw result. */
     cdx_adapter_call("git_status", json, arguments, cancellation, &status_output);
     if (!status_output.data || status_output.failed || !cdx_json_parse(&status_json,
                                                                         status_output.data,
@@ -394,6 +389,19 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
             cdx_json_quote(output, stopped, strlen(stopped));
             cdx_json_raw(output, ",\"git_status\":null}");
             goto cleanup;
+        }
+    }
+    {
+        const char *args[] = {"rev-parse", "--verify", "--quiet", "HEAD"};
+        head_status = snapshot_run(program, cwd, args, 4u, (uint32_t)timeout_ms,
+                                   cancellation, &head_process);
+        if (!strcmp(head_status, "completed")) {
+            const char *parsed = snapshot_first_line(&head_process.result, head_sha, sizeof(head_sha));
+            if (parsed) head_status = parsed;
+            else if (!snapshot_sha_text(head_sha)) head_status = "parse_error";
+        } else if (head_process.result.exit_code_known && head_process.result.exit_code != 0u &&
+                   head_process.result.stdout_bytes.size == 0u) {
+            head_status = "not_found";
         }
     }
 
@@ -436,12 +444,11 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
     }
 
     {
-        const char *head = snapshot_ref_from_status(&status_json, "oid");
+        const char *head = head_sha[0] ? head_sha : NULL;
         const char *overall = status_text;
         int sha_equal = 0, sha_equal_known = 0, expected_match = 0, expected_known = 0;
-        const char *comparison_sha = remote_requested ? remote_sha : local_sha;
-        const char *comparison_status = remote_requested ? remote_status : local_ref_status;
-        if (!local_ref_requested && !remote_requested) comparison_sha = head;
+        const char *comparison_sha = remote_requested ? remote_sha : local_ref_requested ? local_sha : head_sha;
+        const char *comparison_status = remote_requested ? remote_status : local_ref_requested ? local_ref_status : head_status;
         if (remote_requested && local_ref_status && remote_status &&
             !strcmp(local_ref_status, "completed") && !strcmp(remote_status, "completed")) {
             sha_equal_known = 1;
@@ -455,11 +462,13 @@ void cdx_git_snapshot_call(const cdx_json *json, int arguments,
         else if (worktree_status && strcmp(worktree_status, "completed") && strcmp(worktree_status, "output_limit")) overall = worktree_status;
         else if (local_ref_requested && local_ref_status && strcmp(local_ref_status, "completed")) overall = local_ref_status;
         else if (remote_requested && remote_status && strcmp(remote_status, "completed")) overall = remote_status;
+        else if (head_status && strcmp(head_status, "completed") && strcmp(head_status, "not_found")) overall = head_status;
         cdx_json_output_init(output);
         cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, overall, strlen(overall));
         snapshot_emit_status(output, &status_output);
         cdx_json_raw(output, ",\"head\":");
         if (head) cdx_json_quote(output, head, strlen(head)); else cdx_json_raw(output, "null");
+        cdx_json_raw(output, ",\"head_status\":"); cdx_json_quote(output, head_status, strlen(head_status));
         if (remote_requested) {
             cdx_json_raw(output, ",\"remote\":"); cdx_json_quote(output, remote, strlen(remote));
             cdx_json_raw(output, ",\"ref\":"); cdx_json_quote(output, ref, strlen(ref));
@@ -503,6 +512,7 @@ cleanup:
     snapshot_process_free(&worktree_process);
     snapshot_process_free(&local_ref_process);
     snapshot_process_free(&remote_process);
+    snapshot_process_free(&head_process);
 }
 
 const char *cdx_git_snapshot_tool_schema(void) {

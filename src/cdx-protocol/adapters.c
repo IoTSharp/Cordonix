@@ -21,7 +21,7 @@ typedef struct adapter_request {
     int expected[2];
     size_t max_entries, per_file;
     const char *encoding;
-    int search;
+    int search, raw;
 } adapter_request;
 
 typedef struct adapter_records {
@@ -59,7 +59,7 @@ void cdx_adapter_call(const char *operation, const cdx_json *json, int arguments
         if (process.status == CDX_COMPLETED) {
             deadline = milliseconds() + 2000u;
             status = request.search ? parse_search(&process, &request, &records, deadline) :
-                                      parse_git(&process, &request, &records, deadline);
+                request.raw ? NULL : parse_git(&process, &request, &records, deadline);
             if (!status) status = records.truncated ? "output_limit" :
                 request.search && process.exit_code == 1 ? "no_match" : "completed";
         }
@@ -171,6 +171,7 @@ static const char *prepare_request(const char *operation, const cdx_json *json, 
     const char *status, *untracked;
     char limit[32], untracked_arg[40];
     request->search = !strcmp(operation, "search_text");
+    request->raw = !request->search;
     if (!request->search && strcmp(operation, "git_status")) return "validation_error";
     request->execution.cancel_event = cancellation;
     request->execution.timeout_ms = (uint32_t)bounded_integer(json, arguments, "timeout_ms", 30000u, 60000u, &valid);
@@ -404,9 +405,11 @@ static void base64(cdx_json_output *output, const cdx_byte_buffer *bytes) {
 
 static void write_result(cdx_json_output *output, const char *status, const adapter_request *request,
                          const cdx_exec_result *process, const adapter_records *records) {
-    int parsed = !strcmp(status, "completed") || !strcmp(status, "no_match") ||
+    int parsed = request->raw || !strcmp(status, "completed") || !strcmp(status, "no_match") ||
         (!strcmp(status, "output_limit") && process->status == CDX_COMPLETED && records->truncated);
     int stderr_valid = cdx_validate_utf8((const char *)process->stderr_bytes.data, process->stderr_bytes.size);
+    int stdout_valid = cdx_validate_utf8((const char *)process->stdout_bytes.data, process->stdout_bytes.size) &&
+        !memchr(process->stdout_bytes.data, 0, process->stdout_bytes.size);
     cdx_json_raw(output, "{\"status\":"); cdx_json_quote(output, status, strlen(status));
     cdx_json_raw(output, ",\"process_status\":");
     if (process->pid || process->exit_code_known) cdx_json_quote(output, cdx_status_name(process->status), strlen(cdx_status_name(process->status)));
@@ -422,16 +425,24 @@ static void write_result(cdx_json_output *output, const char *status, const adap
     cdx_json_raw(output, ",\"stderr\":");
     if (stderr_valid) cdx_json_quote(output, (const char *)process->stderr_bytes.data, process->stderr_bytes.size);
     else { cdx_json_raw(output, "null,\"stderr_base64\":"); base64(output, &process->stderr_bytes); }
-    if (!parsed) { cdx_json_raw(output, ",\"stdout_base64\":"); base64(output, &process->stdout_bytes); }
-    cdx_json_raw(output, request->search ? ",\"matches\":[" : ",\"entries\":[");
-    if (parsed && records->entries.size) cdx_json_rawn(output, records->entries.data, records->entries.size);
-    cdx_json_raw(output, "]");
+    if (request->raw) {
+        cdx_json_raw(output, ",\"raw\":true,\"stdout\":");
+        if (stdout_valid) cdx_json_quote(output, (const char *)process->stdout_bytes.data, process->stdout_bytes.size);
+        else cdx_json_raw(output, "null");
+        cdx_json_raw(output, ",\"stdout_base64\":"); base64(output, &process->stdout_bytes);
+        cdx_json_raw(output, ",\"stdout_bytes\":"); cdx_json_uint(output, process->stdout_bytes.size);
+    } else {
+        if (!parsed) { cdx_json_raw(output, ",\"stdout_base64\":"); base64(output, &process->stdout_bytes); }
+        cdx_json_raw(output, request->search ? ",\"matches\":[" : ",\"entries\":[");
+        if (parsed && records->entries.size) cdx_json_rawn(output, records->entries.data, records->entries.size);
+        cdx_json_raw(output, "]");
+    }
     if (request->search) {
         cdx_json_raw(output, ",\"max_matches_per_file\":"); cdx_json_uint(output, request->per_file);
         cdx_json_raw(output, ",\"per_file_limit_reached\":"); cdx_json_raw(output, records->per_file_limit_reached ? "true" : "false");
         cdx_json_raw(output, ",\"encoding\":");
         if (request->encoding) cdx_json_quote(output, request->encoding, strlen(request->encoding)); else cdx_json_raw(output, "null");
-    } else {
+    } else if (!request->raw) {
         cdx_json_raw(output, ",\"branch\":{");
         if (parsed && records->branch.size) cdx_json_rawn(output, records->branch.data, records->branch.size);
         cdx_json_raw(output, "}");

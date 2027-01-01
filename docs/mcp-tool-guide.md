@@ -24,7 +24,7 @@ needed for the current task. A profile change takes effect on a new connection.
 | --- | --- | --- |
 | Read several files or line ranges | `read_files` | 1–32 items, 1–1000 lines per range, 1–262144 UTF-8 bytes per item. Page by `next_line` and inspect each status. |
 | Find paths or search text | `find_files` for names, `search_text` for content | Check uncertain roots with `stat`. Use `find_program` to resolve rg and Git. |
-| Inspect or run Git | `git_status` for worktree state, `execute_program` for other commands | Compare branch, HEAD and index values in the caller before an authorized write. Successful exits alone do not assert those values. |
+| Inspect or run Git | `git_status` for Git's raw status stream, `execute_program` for other commands | Let Git define status semantics. Inspect raw stdout, `stdout_base64`, exit status, limits and cleanup. Use `execute_program` when a caller needs branch, ref or diff commands. |
 | Combine commands | `execute_program` with 1–8 steps | Use `auto_output_budget:true` to allocate omitted output limits. Use `expect_stdout_line` on a Git step for an exact line check. [Examples](execution-assertions.md) |
 | Read different kinds of information | [`batch_read`](combined-reads.md) | Up to 16 independent reads with labels, a deadline and a total response budget. |
 | Inspect a package or assembly | [`read_metadata`](file-metadata.md) | Select `format:"zip"` or `format:"assembly"`. Limit 64 MiB. |
@@ -139,6 +139,8 @@ without discovering, installing or authenticating the program.
 | `docker_logs` | docker | `container` name or ID | `tail` from 1 to 1000, default 100 lines |
 | `gh_pr_view` | gh | `repo` as owner/name and positive integer `number` | None |
 | `gh_issue_view` | gh | `repo` as owner/name and positive integer `number` | None |
+
+GitHub CLI execution inherits an explicit caller or parent proxy. When neither exists, Cordonix supplies `HTTP_PROXY` and `HTTPS_PROXY` as `http://127.0.0.1:7890` for that child only. A failed `gh` call reports `failure_kind=network_unavailable` for connectivity errors, `authentication_required` for authentication messages or exit code 4, and `gh_error` for other CLI failures. Network failure does not imply missing login.
 
 Git receives `--literal-pathspecs` and a `--` separator before the file list.
 Omit `files` for all files or give 1–32 paths. The template rejects empty,
@@ -287,7 +289,7 @@ build does not change an existing connection.
 | --- | --- | --- |
 | Identify the connected runtime | `tool_info` with `{}` | Compare `tool_profile` and `advertised_tools` against visible names. Check version, build revision, dirty flag and update capability. Counters track logical operations per session. |
 | Run one local program | `execute_program`: absolute `program`, literal `args`, absolute `cwd` | Bounded execution owns descendants. Inspect exit/status/cleanup; never launch persistent services here. |
-| Read Git changes | `git_status`: absolute Git `program`, worktree `cwd` | Parsed porcelain paths, including renames. Does not stage or modify Git. |
+| Read Git changes | `git_status`: absolute Git `program`, worktree `cwd` | Returns Git's raw status output and process result. It does not stage, modify or reinterpret Git. |
 | Inspect local processes | `query_processes`: optional name/command filters | Windows only, read-only. Partial access and truncated results are not a complete process inventory. |
 | Search file contents | `search_text`: absolute rg `program`, `cwd`, `patterns`, `roots` | Fixed strings by default; use `literal:false` for regex. `no_match` differs from failure. |
 | Read fresh disk text | `read_file`: absolute `path` | Select line, tail or raw mode. `encoding` defaults to BOM/strict UTF-8 auto detection. |
@@ -599,9 +601,10 @@ does not prove either operation failed.
 ## git_snapshot
 
 `git_snapshot` is a read-only repository snapshot for parallel-work protection
-and delivery readback. It combines the existing `git_status` result with the
-current HEAD, optional local/remote ref comparison, an optional expected SHA,
-and associated worktrees.
+and delivery readback. It carries the raw `git_status` result, reads HEAD
+directly with `git rev-parse`, and can include local/remote ref comparison, an
+optional expected SHA, and associated worktrees. Git status semantics remain
+owned by Git.
 
 ```json
 {
@@ -619,7 +622,7 @@ and associated worktrees.
 ```
 
 `remote` requires `ref`. The remote comparison uses `git ls-remote` and does
-not update local refs. Inspect `git_status`, `worktrees_status`,
+not update local refs. Inspect the raw `git_status`, `head_status`, `worktrees_status`,
 `local_ref_status`, `remote_ref_status`, `sha_equal`, `expected_match`,
 `cleanup_complete`, and truncation fields before using the snapshot as proof.
 The tool never commits, pushes, cleans, resets, checks out, or retries a Git

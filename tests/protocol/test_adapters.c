@@ -151,15 +151,6 @@ static size_t array_count(const cdx_json *json, const char *key) {
     return count;
 }
 
-static int find_entry(const cdx_json *json, const char *path) {
-    int array = cdx_json_get(json, 0, "entries"), node;
-    size_t count = 0;
-    if (array < 0) return -1;
-    for (node = json->nodes[array].first; node >= 0 && count++ < 1000u; node = json->nodes[node].next)
-        if (equal(json, node, "path", path)) return node;
-    return -1;
-}
-
 static int search(cdx_json *result, const char *program, const char *cwd, const char *extra) {
     cdx_json_output fields;
     int success;
@@ -197,15 +188,15 @@ int main(int argc, char **argv) {
     record("git init real repository", success);
     if (!success) goto done;
     success = request_call(&result, "git_status", git, root, NULL, 0);
-    record("git empty unborn branch", success && equal(&result, 0, "status", "completed") &&
-        equal(&result, cdx_json_get(&result, 0, "branch"), "head", "main") && array_count(&result, "entries") == 0u);
+    record("git empty unborn branch returns raw Git output", success && equal(&result, 0, "status", "completed") &&
+        field_true(&result, "raw") && cdx_json_get(&result, 0, "stdout_base64") >= 0);
     cdx_json_free(&result);
     success = request_call(&result, "git_snapshot", git, root,
         ",\"include_worktrees\":true", 0);
     record("git snapshot returns status, head, ref and worktree records", success &&
         equal(&result, 0, "status", "completed") && cdx_json_get(&result, 0, "git_status") >= 0 &&
-        cdx_json_get(&result, 0, "head") >= 0 &&
-        array_count(&result, "worktrees") >= 1u);
+        (cdx_json_get(&result, 0, "head") >= 0 ||
+        equal(&result, 0, "head_status", "not_found")) && array_count(&result, "worktrees") >= 1u);
     cdx_json_free(&result);
     success = request_call(&result, "git_snapshot", git, root,
         ",\"remote\":\"origin\"", 0);
@@ -225,22 +216,21 @@ int main(int argc, char **argv) {
     record("real text fixtures", success);
     if (!success) goto done;
     success = request_call(&result, "git_status", git, root, NULL, 0);
-    entry = find_entry(&result, "renamed 中文.txt");
-    record("git rename preserves both NUL paths", success && equal(&result, 0, "status", "completed") &&
-        entry >= 0 && equal(&result, entry, "original_path", "tracked old.txt") && equal(&result, entry, "index_status", "R"));
-    entry = find_entry(&result, "change.txt");
-    record("git worktree modification", entry >= 0 && equal(&result, entry, "worktree_status", "M"));
-    entry = find_entry(&result, "untracked 中文 space.txt");
-    record("git untracked Unicode and spaces", entry >= 0 && equal(&result, entry, "kind", "untracked"));
+    record("git status returns Git raw output", success && equal(&result, 0, "status", "completed") &&
+        field_true(&result, "raw") && cdx_json_get(&result, 0, "stdout_base64") >= 0 &&
+        cdx_json_get(&result, 0, "entries") < 0);
     cdx_json_free(&result);
     success = request_call(&result, "git_status", git, root, ",\"untracked\":\"no\"", 0);
-    record("git untracked mode", success && equal(&result, 0, "status", "completed") && array_count(&result, "entries") == 2u);
+    record("git untracked mode is delegated to Git", success && equal(&result, 0, "status", "completed") &&
+        field_true(&result, "raw"));
     cdx_json_free(&result);
     success = request_call(&result, "git_status", git, root, ",\"max_entries\":1", 0);
-    record("git entry limit explicit", success && equal(&result, 0, "status", "output_limit") && field_true(&result, "truncated") && array_count(&result, "entries") == 1u);
+    record("git legacy entry limit does not reinterpret status", success && equal(&result, 0, "status", "completed") &&
+        field_true(&result, "raw"));
     cdx_json_free(&result);
     success = request_call(&result, "git_status", git, root, ",\"output_limit_bytes\":8", 0);
-    record("git byte limit explicit", success && equal(&result, 0, "status", "output_limit") && field_true(&result, "truncated") && array_count(&result, "entries") == 0u);
+    record("git byte limit explicit", success && equal(&result, 0, "status", "output_limit") && field_true(&result, "truncated") &&
+        field_true(&result, "raw"));
     cdx_json_free(&result);
     success = request_call(&result, "git_status", git, root, ",\"untracked\":\"invalid\"", 0);
     record("git invalid mode rejected", success && equal(&result, 0, "status", "validation_error"));
@@ -250,18 +240,20 @@ int main(int argc, char **argv) {
         (void)snprintf(outside, sizeof(outside), "%s/..", root);
         success = request_call(&result, "git_status", git, outside, NULL, 0);
         /* The runner supplies a parent outside every Git worktree. */
-        record("git non repository preserves failure", success && equal(&result, 0, "status", "failed") && array_count(&result, "entries") == 0u);
+        record("git non repository preserves failure", success && equal(&result, 0, "status", "failed") &&
+            field_true(&result, "raw"));
         cdx_json_free(&result);
     }
 #ifndef _WIN32
     {
         const char *weird = "quote\"and\nnewline.txt";
         success = write_file(root, weird, (const unsigned char *)"needle\n", 7u) && request_call(&result, "git_status", git, root, NULL, 0);
-        record("git quotes and newline remain one path", success && find_entry(&result, weird) >= 0);
+        record("git quotes and newline remain Git raw bytes", success && equal(&result, 0, "status", "completed") &&
+            cdx_json_get(&result, 0, "stdout_base64") >= 0);
         cdx_json_free(&result);
         success = write_file(root, "raw-\xff.txt", (const unsigned char *)"needle\n", 7u) && request_call(&result, "git_status", git, root, NULL, 0);
-        record("git invalid UTF-8 preserves raw bytes", success && equal(&result, 0, "status", "encoding_error") &&
-            cdx_json_get(&result, 0, "stdout_base64") >= 0 && array_count(&result, "entries") == 0u);
+        record("git invalid UTF-8 preserves raw bytes", success && equal(&result, 0, "status", "completed") &&
+            field_true(&result, "raw") && cdx_json_get(&result, 0, "stdout_base64") >= 0);
         cdx_json_free(&result);
     }
 #endif

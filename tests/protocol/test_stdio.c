@@ -2354,12 +2354,8 @@ static void first_call_cases(wire_client *client, const char *git, int pilot) {
             valid = valid && string_is(&data, 0, "status", "completed") &&
                 number_is(&data, "exit_code", 0) && bool_is(&data, "cleanup_complete", 1);
             if (valid && i == 4) {
-                int entries = cdx_json_get(&data, 0, "entries");
-                int a = entries >= 0 ? data.nodes[entries].first : -1;
-                int b = a >= 0 ? data.nodes[a].next : -1;
-                valid = bool_is(&data, "truncated", 0) && b >= 0 && data.nodes[b].next < 0 &&
-                    ((string_is(&data, a, "path", files[0]) && string_is(&data, b, "path", files[1])) ||
-                     (string_is(&data, a, "path", files[1]) && string_is(&data, b, "path", files[0])));
+                valid = bool_is(&data, "truncated", 0) && bool_is(&data, "raw", 1) &&
+                    cdx_json_get(&data, 0, "stdout_base64") >= 0 && cdx_json_get(&data, 0, "entries") < 0;
             } else if (valid && i >= 5) {
                 int node = cdx_json_get(&data, 0, "stdout");
                 const char *out = node >= 0 ? data.nodes[node].string : NULL;
@@ -2458,6 +2454,37 @@ static void execution_validation_cases(wire_client *client, int pilot) {
         cdx_json_free(&data);
     }
     record("MCP execution validation cases finish within budget", i == limit);
+}
+
+static void gh_failure_cases(wire_client *client) {
+    line_fixture paths[2] = {{0}};
+    cdx_json data = {0};
+    cdx_json_output args;
+    int valid;
+    if (!filesystem_root(&paths[0]) || !template_fixture(&paths[1], &paths[0], "gh")) {
+        record("MCP gh fixture setup", 0);
+        remove_line_fixture(&paths[1]);
+        remove_fixture_directory(&paths[0]);
+        return;
+    }
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, paths[1].utf8_path, strlen(paths[1].utf8_path));
+    cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, paths[0].utf8_path, strlen(paths[0].utf8_path));
+    cdx_json_raw(&args, ",\"args\":[\"gh-network-error\"],\"timeout_ms\":3000}");
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 2240, &data);
+    record("MCP gh network failure is not authentication", valid && string_is(&data, 0, "status", "failed") &&
+        string_is(&data, 0, "failure_kind", "network_unavailable"));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+    cdx_json_output_init(&args);
+    cdx_json_raw(&args, "{\"program\":"); cdx_json_quote(&args, paths[1].utf8_path, strlen(paths[1].utf8_path));
+    cdx_json_raw(&args, ",\"cwd\":"); cdx_json_quote(&args, paths[0].utf8_path, strlen(paths[0].utf8_path));
+    cdx_json_raw(&args, ",\"args\":[\"gh-auth-error\"],\"timeout_ms\":3000}");
+    valid = !args.failed && tool_call(client, "execute_program", args.data, 2241, &data);
+    record("MCP gh authentication failure remains authentication", valid && string_is(&data, 0, "status", "failed") &&
+        string_is(&data, 0, "failure_kind", "authentication_required") && number_is(&data, "exit_code", 4));
+    cdx_json_free(&data); cdx_json_output_free(&args);
+    remove_line_fixture(&paths[1]);
+    remove_fixture_directory(&paths[0]);
 }
 
 static void environment_cases(wire_client *client, const char *fixture) {
@@ -3491,6 +3518,7 @@ static int wire_suite(const char *program, const char *fixture, int pilot) {
     combined_read_cases(&client, pilot);
     metadata_cases(&client, pilot);
     execution_template_cases(&client, pilot);
+    if (!pilot) gh_failure_cases(&client);
     first_call_cases(&client, git, pilot);
     if (pilot) { create_file_cases(&client, 1); record("MCP EOF exits cleanly", wire_stop(&client)); return passed == total ? 0 : 1; }
     execution_batch_cases(&client, fixture);
@@ -3782,6 +3810,14 @@ static void process_query_cases(wire_client *client) {
 #endif
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "gh-network-error")) {
+        (void)fputs("failed to connect to api.github.com: proxyconnect tcp: connection refused\n", stderr);
+        return 1;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "gh-auth-error")) {
+        (void)fputs("You are not logged in. To log in, run: gh auth login\n", stderr);
+        return 4;
+    }
 #ifndef _WIN32
     (void)signal(SIGPIPE, SIG_IGN);
     if (getenv("CDX_TEST_ARGV_ONLY")) {

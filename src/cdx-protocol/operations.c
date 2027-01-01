@@ -768,8 +768,46 @@ static void describe_decoding(cdx_json_output *output, const decoded_output *str
     cdx_json_raw(output, stream->valid ? "{\"status\":\"ok\"}" : "{\"status\":\"encoding_error\"}");
 }
 
-static const char *execution_failure(const cdx_exec_result *result, const decoded_output *out, const decoded_output *err) {
-    if (result->status == CDX_FAILED) return "exit_code";
+static int byte_equal_case(unsigned char left, unsigned char right) {
+    if (left >= 'A' && left <= 'Z') left = (unsigned char)(left + ('a' - 'A'));
+    if (right >= 'A' && right <= 'Z') right = (unsigned char)(right + ('a' - 'A'));
+    return left == right;
+}
+static int bytes_contain_case(const cdx_byte_buffer *buffer, const char *needle) {
+    size_t i, j, length = strlen(needle);
+    if (!length || !buffer || !buffer->data || buffer->size < length) return 0;
+    for (i = 0; i + length <= buffer->size; ++i) {
+        for (j = 0; j < length && byte_equal_case(buffer->data[i + j], (unsigned char)needle[j]); ++j) {}
+        if (j == length) return 1;
+    }
+    return 0;
+}
+static int gh_message_contains(const cdx_exec_result *result, const char *needle) {
+    return bytes_contain_case(&result->stderr_bytes, needle) || bytes_contain_case(&result->stdout_bytes, needle);
+}
+static const char *gh_failure_kind(const cdx_exec_result *result) {
+    static const char *const network_terms[] = {
+        "proxyconnect", "proxy error", "connection refused", "connection reset",
+        "network is unreachable", "no such host", "temporary failure in name resolution",
+        "tls handshake timeout", "i/o timeout", "timed out", "could not resolve",
+        "unable to access", "error connecting", "failed to connect", "dial tcp"
+    };
+    static const char *const auth_terms[] = {
+        "not logged in", "not authenticated", "authentication required",
+        "gh auth login", "please run gh auth login", "bad credentials",
+        "requires authentication", "authentication failed"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(network_terms) / sizeof(network_terms[0]); ++i)
+        if (gh_message_contains(result, network_terms[i])) return "network_unavailable";
+    for (i = 0; i < sizeof(auth_terms) / sizeof(auth_terms[0]); ++i)
+        if (gh_message_contains(result, auth_terms[i])) return "authentication_required";
+    if (result->exit_code_known && result->exit_code == 4u) return "authentication_required";
+    return "gh_error";
+}
+static const char *execution_failure(int is_gh, const cdx_exec_result *result,
+                                     const decoded_output *out, const decoded_output *err) {
+    if (result->status == CDX_FAILED) return is_gh ? gh_failure_kind(result) : "exit_code";
     if (result->status != CDX_COMPLETED) return cdx_status_name(result->status);
     if (!result->cleanup_complete) return "cleanup";
     if (!out->valid || !err->valid) return "output_decoding";
@@ -1152,6 +1190,8 @@ typedef struct execution_step {
     int expected[32];
     const char *encoding, *capture_log_path, *expect_stdout_line;
     int summary;
+    int is_gh;
+    int gh_proxy_defaulted;
     size_t summary_tail_bytes;
 } execution_step;
 
@@ -1166,6 +1206,67 @@ static void free_execution_step(execution_step *step) {
     free((void *)step->request.cwd);
     free(step->wlog);
 }
+static int environment_name_equal(const cdx_path_char *left, const char *right) {
+#ifdef _WIN32
+    wchar_t native[64];
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, right, -1, native, (int)(sizeof(native) / sizeof(native[0])));
+    return length > 0 && _wcsicmp(left, native) == 0;
+#else
+    return strcmp(left, right) == 0;
+#endif
+}
+static int environment_has_name(const execution_step *step, const char *name) {
+    size_t i;
+    for (i = 0; i < step->request.env_count; ++i)
+        if (environment_name_equal(step->environment[i].name, name)) return 1;
+    return 0;
+}
+static int inherited_proxy_configured(void) {
+    static const char *const names[] = {
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+        "http_proxy", "https_proxy", "all_proxy"
+    };
+    size_t i;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+#ifdef _WIN32
+        char *value = NULL;
+        size_t length = 0;
+        if (_dupenv_s(&value, &length, names[i]) == 0 && value != NULL) {
+            free(value);
+            return 1;
+        }
+        free(value);
+#else
+        if (getenv(names[i]) != NULL) return 1;
+#endif
+    }
+    return 0;
+}
+static int append_environment(execution_step *step, const char *name, const char *value) {
+    size_t index = step->request.env_count;
+    if (index >= CDX_MAX_ENV || environment_has_name(step, name)) return 0;
+    step->environment[index].name = native_text(name);
+    step->environment[index].value = native_text(value);
+    if (!step->environment[index].name || !step->environment[index].value) {
+        free((void *)step->environment[index].name);
+        free((void *)step->environment[index].value);
+        step->environment[index].name = NULL;
+        step->environment[index].value = NULL;
+        return 0;
+    }
+    ++step->request.env_count;
+    return 1;
+}
+static const char *prepare_gh_proxy(execution_step *step) {
+    if (!step->is_gh || inherited_proxy_configured() ||
+        environment_has_name(step, "HTTP_PROXY") || environment_has_name(step, "HTTPS_PROXY") ||
+        environment_has_name(step, "ALL_PROXY") || environment_has_name(step, "http_proxy") ||
+        environment_has_name(step, "https_proxy") || environment_has_name(step, "all_proxy")) return NULL;
+    if (!append_environment(step, "HTTP_PROXY", "http://127.0.0.1:7890") ||
+        !append_environment(step, "HTTPS_PROXY", "http://127.0.0.1:7890")) return "gh proxy defaults could not be prepared";
+    step->gh_proxy_defaulted = 1;
+    return NULL;
+}
 
 static const char *prepare_execution(const cdx_json *json, int arguments, cdx_cancel_handle cancellation,
                                      execution_step *step, char detail[128]) {
@@ -1179,6 +1280,7 @@ static const char *prepare_execution(const cdx_json *json, int arguments, cdx_ca
     if (!valid) return "purpose must be a string";
     program = string_arg(json, arguments, "program", NULL, &valid);
     if (!program || !*program) return "program must be an absolute executable path string";
+    step->is_gh = program_named(program, "gh");
     cwd = string_arg(json, arguments, "cwd", NULL, &valid);
     if (!cwd || !*cwd) return "cwd must be an absolute directory path string";
     node = cdx_json_get(json, arguments, "expect_stdout_line");
@@ -1271,6 +1373,8 @@ static const char *prepare_execution(const cdx_json *json, int arguments, cdx_ca
                 !step->environment[request->env_count - 1].value)) return "env could not be converted to native strings";
         }
     }
+    issue = prepare_gh_proxy(step);
+    if (issue) return issue;
     request->program = native_text(program);
     request->cwd = native_text(cwd);
     if (!request->program || !request->cwd) return "program or cwd could not be converted to a native path";
@@ -1302,7 +1406,7 @@ static cdx_execution_outcome run_execution(const execution_step *step, cdx_json_
     outcome.stdout_invalid = !stdout_text.valid;
     outcome.stderr_invalid = !stderr_text.valid;
     outcome.status = stdout_text.valid && stderr_text.valid ? outcome.process_status : "encoding_error";
-    outcome.failure_kind = execution_failure(&result, &stdout_text, &stderr_text);
+    outcome.failure_kind = execution_failure(step->is_gh, &result, &stdout_text, &stderr_text);
     if (step->expect_stdout_line && !outcome.failure_kind) {
         if (result.output_truncated) outcome.status = outcome.failure_kind = "output_limit";
         else if (!stdout_line_matches(&stdout_text, step->expect_stdout_line))

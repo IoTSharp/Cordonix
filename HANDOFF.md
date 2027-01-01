@@ -1,5 +1,11 @@
 # Handoff
 
+## Git status passthrough and GitHub CLI network classification
+
+The current source keeps `git_status` as a read-only entry point but returns Git's raw status output, exact Base64 bytes and process result. Cordonix no longer derives branch, rename, untracked or worktree meaning from that stream. `git_snapshot` reads HEAD directly with `git rev-parse` and carries the raw status result.
+
+`execute_program` identifies `gh` commands, defaults `HTTP_PROXY` and `HTTPS_PROXY` to `http://127.0.0.1:7890` only when the caller and parent process have no proxy configured, and preserves explicit proxy settings. Failed GitHub CLI calls classify network failures separately from authentication failures so connectivity cannot trigger repeated login guidance.
+
 ## Cross-session experience extraction and git_snapshot
 
 The development source now contains `git_snapshot`, a read-only Git evidence
